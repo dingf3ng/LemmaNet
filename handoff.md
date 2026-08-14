@@ -64,7 +64,7 @@ Stop and commit when only `AGENTS.md` and `handoff.md` are staged. Suggested com
 
 ### 1. Define the backend contract
 
-Status: not started.
+Status: complete.
 
 - Extract the proof-search actions, observations, and ownership boundaries from Section 4 of the paper.
 - Write paper-derived scenarios for tactic success, tactic rejection, branching subgoals, context query, completion, and certificate production.
@@ -143,6 +143,12 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 ## Decisions
 
 - 2026-08-14: Derive the backend contract from Section 4 of the paper before adapting existing code. The backend owns prover interaction and raw feedback. The agent owns the proof tree, decision policy, feedback strategy, and historical learning. Affected plan: Milestones 1 and 2.
+- 2026-08-14: `apply` accepts one native command; rejection raises `CommandRejectedError` with feedback and unchanged state. This matches Section 4 and avoids partial batch success.
+- 2026-08-14: Completion is `ProofState.is_complete`, derived from empty goals and mirrored by `COMPLETE`; there is no separate completion call.
+- 2026-08-14: Checkpoints are opaque and valid only for their creating backend current session while retained. Rollback may move `COMPLETE` back to `OPEN`.
+- 2026-08-14: Saving is allowed only from `COMPLETE`, targets a caller-selected path, rejects existing files by default, and atomically replaces only with `overwrite=True`.
+- 2026-08-14: Timeout raises `ProverTimeoutError`; cancellation propagates `asyncio.CancelledError`. Both preserve state or close the session if restoration is impossible.
+- 2026-08-14: `open` is valid from `CREATED`; `apply` from `OPEN`; state, checkpoint, rollback, and query from `OPEN` or `COMPLETE`; save from `COMPLETE`; and idempotent close from every state.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -150,10 +156,13 @@ Add future dated entries with the choice, reason, and affected files. Do not use
 
 No implementation tests run for Milestone 0; it changes documentation only.
 
+2026-08-14: `pytest -q proof-search/tests/test_prover_backend_contract.py` — 9 passed in 0.05s.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
-- Last completed milestone: 0, development instructions.
-- Next task: turn the Section 4 scenarios into typed backend inputs, outputs, lifecycle rules, and contract tests for Milestone 1.
+- Last completed milestone: 1, typed asynchronous backend contract and deterministic contract-test backend.
+- Last implementation commit: `44ed3e01fbd2e7653c18df095b2873dc505a95ff` (`feat: define prover backend contract`).
+- Next task: implement `CoqPytBackend` over `CoqInterface`, map its state and failures to the common types, and run the contract suite without migrating the agent.
 - Existing user changes were present in `README.md`, `deps.opam`, and `benchmarks/ntp4vc` before Milestone 0. Do not include them in the documentation commit.
