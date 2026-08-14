@@ -89,7 +89,7 @@ class CoqInterface:
             self.logger.error(f"Failed to setup _CoqProject: {e}")
             raise
 
-    def load(self):
+    def load(self, theorem_name: Optional[str] = None):
         """Open the Coq file, run it, and set up for proof replay."""
         try:
             self.close()
@@ -105,7 +105,7 @@ class CoqInterface:
             self.proof_file.run()
             
             # Always get the first admitted proof (there should be one)
-            self.proof = self.get_unproven_proof()
+            self.proof = self.get_unproven_proof(theorem_name)
             
             if not self.proof:
                 self.logger.warning("No unproven proof found in file")
@@ -132,11 +132,18 @@ class CoqInterface:
             self.logger.error(self.last_error)
             return False
 
-    def get_unproven_proof(self):
-        """Return the first unproven/admitted proof."""
+    def get_unproven_proof(self, theorem_name: Optional[str] = None):
+        """Return a named unproven proof, or the first when no name is given."""
         try:
             if self.proof_file and self.proof_file.unproven_proofs:
-                return self.proof_file.unproven_proofs[0]
+                proofs = self.proof_file.unproven_proofs
+                if theorem_name is None:
+                    return proofs[0]
+                declaration = re.compile(
+                    rf"^\s*(?:Lemma|Theorem|Fact|Remark|Corollary|Proposition)\s+"
+                    rf"{re.escape(theorem_name)}\b"
+                )
+                return next((proof for proof in proofs if declaration.search(proof.text)), None)
             return None
         except Exception as e:
             self.logger.error(f"Error getting unproven proof: {e}")

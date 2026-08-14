@@ -4,15 +4,11 @@ from pathlib import Path
 
 from .prover_backend import (
     BackendCapabilities, Checkpoint, CommandRejectedError, CommandResult,
-    ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidLifecycleError,
-    LifecycleState, ProofState, ProverBackend, ProverBackendError,
+    ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidCheckpointError, InvalidLifecycleError,
+    LifecycleState, ProofState, ProverBackend,
     ProverFeedback, ProvingContext, QueryResult, SavedProofCertificate,
     TheoremIdentity,
 )
-
-
-class InvalidCheckpointError(ProverBackendError):
-    """A checkpoint is foreign, stale, or no longer retained."""
 
 
 class FakeProverBackend(ProverBackend):

@@ -134,6 +134,10 @@ class CommandRejectedError(ProverBackendError):
         super().__init__(f"prover rejected {command!r}: {message}")
 
 
+class InvalidCheckpointError(ProverBackendError):
+    """A checkpoint is foreign, stale, or no longer retained."""
+
+
 class ProverTimeoutError(ProverBackendError):
     pass
 
