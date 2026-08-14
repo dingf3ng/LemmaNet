@@ -78,7 +78,8 @@ class CoqPytBackend(ProverBackend):
         working_path = source.parent / f"lemmanet_backend_{uuid4().hex}.v"
         shutil.copyfile(source, working_path)
         interface = self._interface_factory(
-            str(working_path), workspace=str(workspace), timeout=self._timeout
+            str(working_path), workspace=str(workspace), timeout=self._timeout,
+            error_mode="warning"
         )
         self._working_path = working_path
         self._interface = interface

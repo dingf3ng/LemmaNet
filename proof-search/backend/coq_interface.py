@@ -16,7 +16,8 @@ class CoqInterface:
                  library_paths: Optional[List[Dict[str, str]]] = None,
                  auto_setup_coqproject: bool = False,
                  coqproject_extra_options: Optional[List[str]] = None,
-                 timeout: int = 10):
+                 timeout: int = 10,
+                 error_mode: str = "strict"):
         """
         Initialize Coq interface.
         
@@ -34,6 +35,7 @@ class CoqInterface:
         self.coqproject_extra_options = coqproject_extra_options or []
         
         self.timeout = timeout
+        self.error_mode = error_mode
         self.proof_file = None
         self.proof = None
         self.last_error = None
@@ -100,7 +102,8 @@ class CoqInterface:
                 self.file_path, 
                 workspace=self.workspace,  # Use the workspace if set
                 timeout=self.timeout,
-                use_disk_cache=True
+                use_disk_cache=True,
+                error_mode=self.error_mode
             )
             self.proof_file.run()
             
