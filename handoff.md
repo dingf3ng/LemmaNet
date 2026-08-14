@@ -170,7 +170,7 @@ For later milestones, record the date, container command, result, and relevant s
 ## Current handoff
 
 - Last completed milestone: 2, CoqPyt compatibility adapter and Rocq contract validation.
-- Last implementation commit: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`); contract tests and Rocq 9 compatibility follow in the current milestone checkpoint.
+- Last milestone commits: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`) and `429d61d745d8bff5b43d2688df00c36676d80260` (`test: validate CoqPyt backend contract`).
 - Known risk: CoqPyt 1.1.0 warning mode logs recoverable missing-notation metadata for core Rocq 9 notations; tactic execution, rollback, and certificate replay pass. Cache-cold context indexing took about 165 seconds.
 - Next task: migrate `ProofController`, context search, CLI construction, and interactive session from direct `CoqInterface` calls to `ProverBackend`, with Rocq as the default backend.
 - Existing user changes were present in `README.md`, `deps.opam`, and `benchmarks/ntp4vc` before Milestone 0. Do not include them in the documentation commit.
