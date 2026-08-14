@@ -7,7 +7,7 @@
 ---
 
 
-This repository contains the source code of LemmaNet, an agent prover in Rocq (formerly Coq) 8.18.0.
+This repository contains the source code of LemmaNet, an agent prover in Rocq (formerly Coq) 9.0.0.
 It is built on top of [AutoRocq](https://github.com/NUS-Program-Verification/AutoRocq), and is designed specifically to prove verification conditions (VCs) from program verification tasks.
 
 The main differentiator of LemmaNet is the ability to discover *helper lemmas*, in two stages:
