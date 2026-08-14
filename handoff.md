@@ -25,6 +25,32 @@ class ProverBackend:
 
 Do not freeze these signatures before answering the contract questions in Milestone 1. In particular, `open` and `save_proof` need explicit path and overwrite behavior, and every operation needs a typed result or documented exception.
 
+## Paper-derived boundary
+
+Section 4 of `temp_paper/Agentic Verification of Software Systems.pdf` is the source of truth for the proof-search design.
+
+The backend must provide the observations and transitions used by that design:
+
+- open a named lemma with its initial proving context and goal;
+- apply one tactic and report whether it was accepted;
+- return the resulting open subgoals after an accepted tactic;
+- return the prover error after a rejected tactic without advancing the proof state;
+- run a prover-native context query and return its output;
+- report when all goals are closed; and
+- produce or save a replayable proof certificate.
+
+The agent owns the policy and derived state described in Section 4:
+
+- deciding whether to generate a tactic or request more context;
+- maintaining and interpreting the proof tree;
+- selecting the next open subgoal;
+- revising a tactic after one error;
+- detecting persistent errors and choosing a context query;
+- enforcing attempt limits; and
+- storing and retrieving historical successful proof steps.
+
+Rollback is an agent action supported by a backend mechanism. The agent chooses when and how far to roll back; the backend restores an opaque checkpoint. Prover-specific query syntax remains in each adapter unless a later design decision introduces typed, portable query operations.
+
 ## Milestones
 
 ### 0. Development instructions
@@ -40,9 +66,11 @@ Stop and commit when only `AGENTS.md` and `handoff.md` are staged. Suggested com
 
 Status: not started.
 
-- Trace every use of `CoqInterface` in the agent, CLI, and tests.
+- Extract the proof-search actions, observations, and ownership boundaries from Section 4 of the paper.
+- Write paper-derived scenarios for tactic success, tactic rejection, branching subgoals, context query, completion, and certificate production.
+- Keep proof-tree interpretation, feedback policy, and historical-proof learning out of the backend.
 - Define lifecycle states: created, open, complete, and closed.
-- Define typed values for source location, theorem identity, proof state, command result, query result, checkpoint, and saved proof.
+- Define typed values for source location, theorem identity, proving context, goal, proof state, command result, prover feedback, query result, checkpoint, and saved certificate.
 - Define a small exception hierarchy for invalid lifecycle calls, rejected commands, timeouts, protocol failures, and unsupported operations.
 - Decide whether `apply` accepts one prover command or a batch.
 - Decide whether `save_proof` returns text, writes a path, or supports both through separate operations.
@@ -57,6 +85,7 @@ Stop when the interface, types, exceptions, fake backend, and contract tests agr
 Status: not started.
 
 - Implement `CoqPytBackend` behind the common interface.
+- Trace every use of `CoqInterface` in the agent, CLI, and tests, and map each use to the paper-derived contract or to agent-owned state.
 - Reuse `CoqInterface` at first; do not combine the adapter with a rewrite of CoqPyt handling.
 - Map CoqPyt state and failures into common types and exceptions.
 - Implement opaque checkpoints and deterministic rollback.
@@ -113,7 +142,9 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 
 ## Decisions
 
-None yet. Add dated entries with the choice, reason, and affected files. Do not use this section as a work log.
+- 2026-08-14: Derive the backend contract from Section 4 of the paper before adapting existing code. The backend owns prover interaction and raw feedback. The agent owns the proof tree, decision policy, feedback strategy, and historical learning. Affected plan: Milestones 1 and 2.
+
+Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
 ## Test record
 
@@ -124,5 +155,5 @@ For later milestones, record the date, container command, result, and relevant s
 ## Current handoff
 
 - Last completed milestone: 0, development instructions.
-- Next task: inventory all `CoqInterface` callers and draft the types and lifecycle for Milestone 1.
+- Next task: turn the Section 4 scenarios into typed backend inputs, outputs, lifecycle rules, and contract tests for Milestone 1.
 - Existing user changes were present in `README.md`, `deps.opam`, and `benchmarks/ntp4vc` before Milestone 0. Do not include them in the documentation commit.
