@@ -149,9 +149,9 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-14: Saving is allowed only from `COMPLETE`, targets a caller-selected path, rejects existing files by default, and atomically replaces only with `overwrite=True`.
 - 2026-08-14: Timeout raises `ProverTimeoutError`; cancellation propagates `asyncio.CancelledError`. Both preserve state or close the session if restoration is impossible.
 - 2026-08-14: `open` is valid from `CREATED`; `apply` from `OPEN`; state, checkpoint, rollback, and query from `OPEN` or `COMPLETE`; save from `COMPLETE`; and idempotent close from every state.
-- 2026-08-14: `CoqPytBackend` uses a sibling temporary source because CoqPyt mutates its input. Only `save_proof` writes a caller-selected destination, by atomic replacement.
 - 2026-08-15: Keep `CoqInterface` and `CoqPytBackend` in strict error mode. Port CoqPyt 1.1.0's Rocq 9 `Corelib.Init` and AST obligation/fixpoint indexing support from upstream tag `v1.1.0` (`f47237a3cdb8d0d9d6d3195971d529f5750fdf02`) instead of suppressing indexing failures. Prefix disk-cache keys with cache format version 2 so contexts created by the incomplete indexer are not reused.
 - 2026-08-14: `CoqInterface.load` accepts an optional theorem name; omitting it preserves the existing first-unproven-proof behavior until agent migration.
+- 2026-08-15: For Dune-managed sources, `CoqPytBackend` uses a private standalone workspace, preserves the original source basename, and forwards typed Rocq library mappings. This retains Dune module identity without modifying the benchmark checkout.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -171,12 +171,18 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-15: `pytest -q proof-search/tests/test_prover_backend_contract.py proof-search/tests/test_coqpyt_backend_unit.py proof-search/coqpyt/tests/test_context.py proof-search/coqpyt/tests/test_rocq9_compat.py` — 18 passed in 0.47s.
 
+2026-08-15: `pytest -q proof-search/tests/test_coqpyt_backend_unit.py proof-search/tests/test_prover_backend_contract.py` — 14 passed in 0.08s after the isolated-workspace repair.
+
+2026-08-15: `timeout 360s pytest -q proof-search/tests/test_coqpyt_backend.py::test_real_backend_contract` — 1 passed in 155.67s.
+
+2026-08-15: One real OpenAI Responses API call with `gpt-5.2` returned `exact I.` for NTP4VC theorem `func_literals_Top_g4.g4 : True`. `CoqPytBackend` accepted the tactic, reached `COMPLETE`, saved the certificate, preserved the source, closed the session, and `coqc` replay passed with the generated Why3 library mappings.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
 - Last completed milestone: 2, CoqPyt compatibility adapter and Rocq contract validation.
-- Last milestone commits: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`), `429d61d745d8bff5b43d2688df00c36676d80260` (`test: validate CoqPyt backend contract`), and `6ee8d4a` (`fix: restore strict Rocq notation indexing`).
-- Known risk: cache-cold CoqPyt context indexing takes about 170 seconds. Cache format version 2 prevents reuse of old incomplete indexes but does not remove the obsolete cache files.
-- Next task: migrate `ProofController`, context search, CLI construction, and interactive session from direct `CoqInterface` calls to `ProverBackend`, with Rocq as the default backend.
+- Last milestone commits: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`), `429d61d745d8bff5b43d2688df00c36676d80260` (`test: validate CoqPyt backend contract`), `6ee8d4a` (`fix: restore strict Rocq notation indexing`), and `e479318` (`fix: isolate Rocq backend workspace`).
+- Known risk: a cold NTP4VC CoqPyt context takes about five to seven minutes. The private random workspace is part of CoqPyt’s cache key, so separate backend sessions do not reuse imported-library caches. Cache format version 2 prevents reuse of old incomplete indexes but does not remove obsolete files.
+- Next task: migrate `ProofController`, context search, CLI construction, and interactive session from direct `CoqInterface` calls to `ProverBackend`, with Rocq as the default backend. Once no runtime or test references remain, mark `CoqInterface` deprecated and retain only a documented compatibility import if required.
 - Existing user changes were present in `README.md`, `deps.opam`, and `benchmarks/ntp4vc` before Milestone 0. Do not include them in the documentation commit.
