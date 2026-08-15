@@ -150,7 +150,7 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-14: Timeout raises `ProverTimeoutError`; cancellation propagates `asyncio.CancelledError`. Both preserve state or close the session if restoration is impossible.
 - 2026-08-14: `open` is valid from `CREATED`; `apply` from `OPEN`; state, checkpoint, rollback, and query from `OPEN` or `COMPLETE`; save from `COMPLETE`; and idempotent close from every state.
 - 2026-08-14: `CoqPytBackend` uses a sibling temporary source because CoqPyt mutates its input. Only `save_proof` writes a caller-selected destination, by atomic replacement.
-- 2026-08-14: The adapter requests CoqPyt 1.1.0 warning mode for recoverable context-index misses on Rocq 9 while leaving direct `CoqInterface` callers strict. Real tactic execution and `coqc` certificate replay validate this choice.
+- 2026-08-15: Keep `CoqInterface` and `CoqPytBackend` in strict error mode. Port CoqPyt 1.1.0's Rocq 9 `Corelib.Init` and AST obligation/fixpoint indexing support from upstream tag `v1.1.0` (`f47237a3cdb8d0d9d6d3195971d529f5750fdf02`) instead of suppressing indexing failures. Prefix disk-cache keys with cache format version 2 so contexts created by the incomplete indexer are not reused.
 - 2026-08-14: `CoqInterface.load` accepts an optional theorem name; omitting it preserves the existing first-unproven-proof behavior until agent migration.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
@@ -165,12 +165,18 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-14: `pytest -q proof-search/tests/test_coqpyt_backend.py::test_real_backend_contract` — 1 passed in 168.84s with Rocq 9.0.0; saved certificate also passed `coqc`.
 
+2026-08-15: From `proof-search/coqpyt`, `pytest -q tests/proof_file/test_cache.py tests/test_context.py tests/test_rocq9_compat.py` — 6 passed in 31.59s.
+
+2026-08-15: `timeout 360s pytest -vv -s proof-search/tests/test_coqpyt_backend.py::test_real_backend_contract` — 1 passed in 170.92s with strict CoqPyt error handling and Rocq 9.0.0; no missing-notation warnings occurred, and the saved certificate passed `coqc`.
+
+2026-08-15: `pytest -q proof-search/tests/test_prover_backend_contract.py proof-search/tests/test_coqpyt_backend_unit.py proof-search/coqpyt/tests/test_context.py proof-search/coqpyt/tests/test_rocq9_compat.py` — 18 passed in 0.47s.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
 - Last completed milestone: 2, CoqPyt compatibility adapter and Rocq contract validation.
-- Last milestone commits: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`) and `429d61d745d8bff5b43d2688df00c36676d80260` (`test: validate CoqPyt backend contract`).
-- Known risk: CoqPyt 1.1.0 warning mode logs recoverable missing-notation metadata for core Rocq 9 notations; tactic execution, rollback, and certificate replay pass. Cache-cold context indexing took about 165 seconds.
+- Last milestone commits: `5c034b0a38c23407265ae67241d7522e45ef8b5a` (`feat: add CoqPyt prover backend`), `429d61d745d8bff5b43d2688df00c36676d80260` (`test: validate CoqPyt backend contract`), and `6ee8d4a` (`fix: restore strict Rocq notation indexing`).
+- Known risk: cache-cold CoqPyt context indexing takes about 170 seconds. Cache format version 2 prevents reuse of old incomplete indexes but does not remove the obsolete cache files.
 - Next task: migrate `ProofController`, context search, CLI construction, and interactive session from direct `CoqInterface` calls to `ProverBackend`, with Rocq as the default backend.
 - Existing user changes were present in `README.md`, `deps.opam`, and `benchmarks/ntp4vc` before Milestone 0. Do not include them in the documentation commit.
