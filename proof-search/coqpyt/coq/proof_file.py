@@ -27,6 +27,7 @@ from coqpyt.coq.base_file import CoqFile
 
 class _AuxFile(object):
     CACHE_NAME = "coqpyt_cache"
+    CACHE_FORMAT_VERSION = 2
 
     def __init__(
         self,
@@ -234,7 +235,13 @@ class _AuxFile(object):
         use_disk_cache: bool = False,
     ) -> Dict[str, Term]:
         with open(library_file, "r") as f:
-            contents_to_hash = library_name + library_file + str(workspace) + f.read()
+            contents_to_hash = (
+                str(cls.CACHE_FORMAT_VERSION)
+                + library_name
+                + library_file
+                + str(workspace)
+                + f.read()
+            )
             library_hash = hashlib.md5(contents_to_hash.encode("utf-8")).hexdigest()
         if use_disk_cache:
             cached_library = cls.get_from_disk_cache(library_hash)
@@ -458,15 +465,8 @@ class ProofFile(CoqFile):
 
     def __get_program_context(self) -> Tuple[Term, List[Term]]:
         expr = self.context.expr(self.prev_step)
-        # Tags:
-        # 0 - Obligation N of id : type
-        # 1 - Obligation N of id
-        # 2 - Obligation N : type
-        # 3 - Obligation N
-        # 4 - Next Obligation of id
-        # 5 - Next Obligation
         tag = self.context.ext_index(expr[1])
-        if tag in [0, 1, 4]:
+        if self.context.obligation_tag_with_id(tag):
             stack = expr[:0:-1]
             while len(stack) > 0:
                 el = stack.pop()
@@ -483,7 +483,7 @@ class ProofFile(CoqFile):
                 for v in reversed(el):
                     if isinstance(v, list):
                         stack.append(v)
-        elif tag in [2, 3, 5]:
+        else:
             id = self.current_goals.program[0][0][1]
             # This works because the obligation must be in the
             # same module as the program
@@ -1047,3 +1047,9 @@ class ProofFile(CoqFile):
     def close(self):
         super().close()
         self.__aux_file.close()
+
+    @staticmethod
+    def clear_disk_cache():
+        cache_loc = _AuxFile.get_coqpyt_disk_cache_loc()
+        if cache_loc is not None and os.path.exists(cache_loc):
+            shutil.rmtree(cache_loc, ignore_errors=True)
