@@ -9,7 +9,7 @@ PROJECT_ROOT = Path(__file__).parent.parent
 def reset_coq_file_to_admitted(file_path: Path, backup: bool = True) -> bool:
     """
     Reset a Coq file so its first proof ends with Admitted. instead of Qed.
-    This makes it an "unproven" proof that coqpyt and CoqInterface can work with.
+    This makes it an "unproven" proof that the Rocq backend can work with.
     
     Args:
         file_path: Path to the .v file
