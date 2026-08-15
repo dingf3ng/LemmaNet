@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.coq_interface import CoqInterface
+from backend.coqpyt_session import CoqPytSession
 from backend.coqpyt_backend import CoqLibraryPath, CoqPytBackend
 from backend.prover_backend import (
     Checkpoint, CommandRejectedError, InvalidCheckpointError, InvalidLifecycleError, LifecycleState,
@@ -18,8 +18,8 @@ def run(coroutine):
     return asyncio.run(coroutine)
 
 
-class ScriptedCoqInterface:
-    """Small CoqInterface double; it does not implement agent policy."""
+class ScriptedCoqPytSession:
+    """Small CoqPytSession double; it does not implement agent policy."""
 
     def __init__(self, file_path, **_options):
         self.file_path = Path(file_path)
@@ -91,7 +91,7 @@ class ScriptedCoqInterface:
 
 @pytest.fixture
 def theorem(tmp_path):
-    source = tmp_path / "contract.v"
+    source = tmp_path / "DuneManagedGoal.v"
     source.write_text(
         "Lemma demo_theorem : forall P Q : Prop, P /\\ Q -> Q /\\ P.\n"
         "Proof. Admitted.\n", encoding="utf-8"
@@ -100,7 +100,7 @@ def theorem(tmp_path):
 
 
 def test_adapter_contract(theorem, tmp_path):
-    backend = CoqPytBackend(interface_factory=ScriptedCoqInterface)
+    backend = CoqPytBackend(session_factory=ScriptedCoqPytSession)
     original = theorem.source.path.read_text(encoding="utf-8")
     with pytest.raises(InvalidLifecycleError):
         run(backend.state())
@@ -134,26 +134,26 @@ def test_adapter_contract(theorem, tmp_path):
     run(backend.close())
     assert backend.lifecycle is LifecycleState.CLOSED
 
-def test_coq_interface_selects_a_named_unproven_theorem():
+def test_coqpyt_session_selects_a_named_unproven_theorem():
     first = SimpleNamespace(text="Lemma first_theorem : True.")
     target = SimpleNamespace(
         text="Theorem demo_theorem : forall P : Prop, P -> P."
     )
-    interface = object.__new__(CoqInterface)
-    interface.proof_file = SimpleNamespace(unproven_proofs=[first, target])
+    session = object.__new__(CoqPytSession)
+    session.proof_file = SimpleNamespace(unproven_proofs=[first, target])
 
-    assert interface.get_unproven_proof() is first
-    assert interface.get_unproven_proof("demo_theorem") is target
-    assert interface.get_unproven_proof("missing") is None
+    assert session.get_unproven_proof() is first
+    assert session.get_unproven_proof("demo_theorem") is target
+    assert session.get_unproven_proof("missing") is None
 
-class RejectedLoadCoqInterface(ScriptedCoqInterface):
+class RejectedLoadCoqPytSession(ScriptedCoqPytSession):
     def load(self, theorem_name):
         self.last_error = f"theorem not found: {theorem_name}"
         return False
 
 
 def test_partial_open_failure_closes_and_removes_working_copy(theorem):
-    backend = CoqPytBackend(interface_factory=RejectedLoadCoqInterface)
+    backend = CoqPytBackend(session_factory=RejectedLoadCoqPytSession)
 
     with pytest.raises(ProverProtocolError):
         run(backend.open(theorem))
@@ -162,35 +162,57 @@ def test_partial_open_failure_closes_and_removes_working_copy(theorem):
     assert not list(theorem.source.path.parent.glob("lemmanet_backend_*.v"))
 
 
-def test_open_uses_isolated_workspace_with_original_module_name(theorem, tmp_path):
+def test_dune_managed_source_keeps_basename_and_library_mappings(theorem, tmp_path):
     library = tmp_path / "library"
     library.mkdir()
     backend = CoqPytBackend(
-        interface_factory=ScriptedCoqInterface,
+        session_factory=ScriptedCoqPytSession,
         library_paths=(CoqLibraryPath(library, "Example"),),
         coqproject_extra_options=("-arg -w",),
     )
 
     run(backend.open(theorem))
-    interface = backend._interface
-    assert interface is not None
-    working_path = interface.file_path
+    session = backend._session
+    assert session is not None
+    working_path = session.file_path
     working_directory = working_path.parent
     assert working_path.name == theorem.source.path.name
     assert working_directory != theorem.source.path.parent
-    assert interface.options["workspace"] == str(working_directory)
-    assert interface.options["library_paths"] == [
+    assert session.options["workspace"] == str(working_directory)
+    assert session.options["library_paths"] == [
         {"path": str(library.resolve()), "name": "Example"}
     ]
-    assert interface.options["auto_setup_coqproject"] is True
-    assert interface.options["coqproject_extra_options"] == ["-arg -w"]
+    assert session.options["auto_setup_coqproject"] is True
+    assert session.options["coqproject_extra_options"] == ["-arg -w"]
 
     run(backend.close())
     assert not working_directory.exists()
 
 
 def test_close_before_open_is_idempotent():
-    backend = CoqPytBackend(interface_factory=ScriptedCoqInterface)
+    backend = CoqPytBackend(session_factory=ScriptedCoqPytSession)
     run(backend.close())
     run(backend.close())
     assert backend.lifecycle is LifecycleState.CLOSED
+
+
+def test_private_workspaces_share_stable_import_cache_identity(theorem, tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    identities = []
+
+    for _ in range(2):
+        backend = CoqPytBackend(
+            session_factory=ScriptedCoqPytSession,
+            library_paths=(CoqLibraryPath(library, "Example"),),
+            coqproject_extra_options=("-arg -w",),
+        )
+        run(backend.open(theorem))
+        session = backend._session
+        assert session is not None
+        identities.append(session.options["cache_workspace"])
+        assert str(session.file_path.parent) not in identities[-1]
+        run(backend.close())
+
+    assert identities[0] == identities[1]
+    assert str(theorem.source.workspace.resolve()) in identities[0]

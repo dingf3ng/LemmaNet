@@ -27,7 +27,7 @@ from coqpyt.coq.base_file import CoqFile
 
 class _AuxFile(object):
     CACHE_NAME = "coqpyt_cache"
-    CACHE_FORMAT_VERSION = 2
+    CACHE_FORMAT_VERSION = 3
 
     def __init__(
         self,
@@ -232,6 +232,7 @@ class _AuxFile(object):
         timeout: int,
         coq_lsp_options: Tuple[str],
         workspace: Optional[str] = None,
+        cache_workspace: Optional[str] = None,
         use_disk_cache: bool = False,
     ) -> Dict[str, Term]:
         with open(library_file, "r") as f:
@@ -239,7 +240,7 @@ class _AuxFile(object):
                 str(cls.CACHE_FORMAT_VERSION)
                 + library_name
                 + library_file
-                + str(workspace)
+                + str(cache_workspace if cache_workspace is not None else workspace)
                 + f.read()
             )
             library_hash = hashlib.md5(contents_to_hash.encode("utf-8")).hexdigest()
@@ -283,6 +284,7 @@ class _AuxFile(object):
     def get_coq_context(
         timeout: int,
         workspace: Optional[str] = None,
+        cache_workspace: Optional[str] = None,
         use_disk_cache: bool = False,
         coq_lsp_options: Tuple[str] = None,
     ) -> FileContext:
@@ -309,6 +311,7 @@ class _AuxFile(object):
                     v_file,
                     timeout,
                     workspace=workspace,
+                    cache_workspace=cache_workspace,
                     use_disk_cache=use_disk_cache,
                     coq_lsp_options=coq_lsp_options,
                 )
@@ -335,6 +338,7 @@ class ProofFile(CoqFile):
         coqtop: str = "coqtop",
         error_mode: str = "strict",
         use_disk_cache: bool = False,
+        cache_workspace: Optional[str] = None,
     ):
         """Creates a ProofFile.
 
@@ -356,7 +360,7 @@ class ProofFile(CoqFile):
             use_disk_cache (bool, optional): If True, the terms from each loaded library are stored
                 in a cache on disk. Then, when creating or manipulating future proof files, terms are
                 loaded from the cache if their corresponing library (file) has the same text.
-                Note that caching only depends on the text of the file, so if the Coq version changes,
+                The cache also includes a caller-provided stable project identity. If the Coq version changes,
                 or the version of coqpyt changes, the cache should be deleted.
         """
         if not os.path.isabs(file_path):
@@ -378,6 +382,7 @@ class ProofFile(CoqFile):
         )
         self.__error_mode = error_mode
         self.__use_disk_cache = use_disk_cache
+        self.__cache_workspace = cache_workspace
         self.__aux_file.didOpen()
         self.__coq_lsp_options = coq_lsp_options
 
@@ -387,6 +392,7 @@ class ProofFile(CoqFile):
                 _AuxFile.get_coq_context(
                     self.timeout,
                     workspace=self.workspace,
+                    cache_workspace=self.__cache_workspace,
                     coq_lsp_options=coq_lsp_options,
                     use_disk_cache=self.__use_disk_cache,
                 )
@@ -650,6 +656,7 @@ class ProofFile(CoqFile):
                 self.timeout,
                 self.__coq_lsp_options,
                 workspace=self.workspace,
+                cache_workspace=self.__cache_workspace,
                 use_disk_cache=self.__use_disk_cache,
             )
             self.context.add_library(library, library_terms)
