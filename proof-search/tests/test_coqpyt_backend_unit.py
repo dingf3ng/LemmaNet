@@ -216,3 +216,28 @@ def test_private_workspaces_share_stable_import_cache_identity(theorem, tmp_path
 
     assert identities[0] == identities[1]
     assert str(theorem.source.workspace.resolve()) in identities[0]
+
+
+def test_completed_selected_proof_is_reset_only_in_private_copy(tmp_path):
+    source = tmp_path / "Completed.v"
+    source.write_text(
+        "Lemma first : True.\nProof. exact I. Qed.\n\n"
+        "Lemma demo_theorem : forall P Q : Prop, P /\\ Q -> Q /\\ P.\n"
+        "Proof. intros P Q H. exact H. Admitted.\n",
+        encoding="utf-8",
+    )
+    original = source.read_text(encoding="utf-8")
+    identity = TheoremIdentity(
+        SourceLocation(source, tmp_path), "demo_theorem"
+    )
+    backend = CoqPytBackend(session_factory=ScriptedCoqPytSession)
+
+    run(backend.open(identity))
+    session = backend._session
+    assert session is not None
+    working = session.file_path.read_text(encoding="utf-8")
+    assert "Lemma first : True.\nProof. exact I. Qed." in working
+    assert "Proof.\nAdmitted." in working
+    assert "intros P Q H. exact H." not in working
+    assert source.read_text(encoding="utf-8") == original
+    run(backend.close())

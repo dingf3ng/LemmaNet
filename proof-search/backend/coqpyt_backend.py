@@ -48,6 +48,39 @@ def discover_theorem_name(source: Path) -> str:
 
 
 
+def _reset_selected_proof(path: Path, theorem_name: str) -> None:
+    """Reset one Rocq proof in the private working copy."""
+    content = path.read_text(encoding="utf-8")
+    declarations = list(_THEOREM_DECLARATION.finditer(content))
+    target_index = next(
+        (
+            index
+            for index, declaration in enumerate(declarations)
+            if declaration.group("name") == theorem_name
+        ),
+        None,
+    )
+    if target_index is None:
+        return
+    declaration = declarations[target_index]
+    block_end = (
+        declarations[target_index + 1].start()
+        if target_index + 1 < len(declarations)
+        else len(content)
+    )
+    proof = re.search(r"\bProof\s*\.", content[declaration.end():block_end])
+    if proof is None:
+        return
+    proof_end = declaration.end() + proof.end()
+    terminator = re.search(
+        r"\b(?:Qed|Defined|Admitted)\s*\.", content[proof_end:block_end]
+    )
+    if terminator is None:
+        replacement_end = block_end
+    else:
+        replacement_end = proof_end + terminator.end()
+    reset = content[:proof_end] + "\nAdmitted." + content[replacement_end:]
+    path.write_text(reset, encoding="utf-8")
 
 class CoqPytBackend(ProverBackend):
     """Expose CoqPyt through the asynchronous backend contract.
@@ -113,6 +146,7 @@ class CoqPytBackend(ProverBackend):
         temporary_directory = tempfile.TemporaryDirectory(prefix="lemmanet_coqpyt_")
         working_path = Path(temporary_directory.name) / source.name
         shutil.copy2(source, working_path)
+        _reset_selected_proof(working_path, theorem.name)
         library_paths = [
             {"path": str(mapping.path.resolve()), "name": mapping.logical_name}
             for mapping in self._library_paths
