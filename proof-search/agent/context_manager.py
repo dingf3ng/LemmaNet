@@ -9,6 +9,7 @@ from litellm.exceptions import RateLimitError as LiteLLMRateLimitError
 
 from agent.history_recorder import TacticHistoryManager
 from agent.context_search import ContextSearch
+from backend.prover_backend import ProofState, ProverBackend
 from utils.logger import setup_logger, clean_ansi_codes
 from utils.coq_utils import *
 
@@ -512,7 +513,8 @@ class CoqChatSession:
 class ContextManager:
     def __init__(
         self,
-        coq_interface,
+        backend: ProverBackend,
+        initial_state: ProofState,
         model=None,
         temperature=0,
         api_key=None,
@@ -528,7 +530,8 @@ class ContextManager:
         proof_plan: str = None,
         enable_local_session_caching: bool = False,
     ):
-        self.coq = coq_interface
+        self.backend = backend
+        self.backend_state = initial_state
         self.logger = setup_logger("ContextManager")
         # LiteLLM reads provider API keys from env vars automatically
         # (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, etc.)
@@ -553,7 +556,7 @@ class ContextManager:
 
         # Initialize context search
         try:
-            self.context_search = ContextSearch(coq_interface, history_file)
+            self.context_search = ContextSearch(backend, history_file)
             self.logger.info(f"✅ Context search initialized successfully")
         except Exception as e:
             self.logger.warning(f"⚠️  Failed to initialize context search: {e}")
@@ -578,7 +581,8 @@ class ContextManager:
     def build_initial_prompt(self, proof_tree_str: str) -> str:
         prompt = "Given the following context, choose the best function call to help complete the proof.\n\n"
         prompt += "## PROOF FILE CONTEXT:\n"
-        proof_file_content = self.coq.get_proof_file_content()
+        state = self.backend_state
+        proof_file_content = state.theorem.source.path.read_text(encoding="utf-8")
         clean_proof_file_content = clean_ansi_codes(proof_file_content)
         essential_content = self.extract_essential_proof_content(clean_proof_file_content)
         prompt += essential_content + "\n\n"
@@ -606,13 +610,13 @@ class ContextManager:
         
         return tool_response
     
-    def handle_query_call(self, query_content: str, tool_call_id: str) -> str:
+    async def handle_query_call(self, query_content: str, tool_call_id: str) -> str:
         
         if not self.enable_context_search:
             return "No results found: 'query' tool not available."
 
         # Execute context search
-        search_result, success = self._execute_context_search(query_content)
+        search_result, success = await self._execute_context_search(query_content)
 
         # Store for explain() / visualizer
         self.last_action_info.update({
@@ -784,14 +788,14 @@ class ContextManager:
             response_text = llm_result.get("response") or ""
             return {'type': 'tactic', 'content': response_text.strip() if response_text else "reflexivity"}
 
-    def _execute_context_search(self, query) -> tuple[str, bool]:
+    async def _execute_context_search(self, query) -> tuple[str, bool]:
         """Execute context search query and return formatted results."""
         try:
             if not self.context_search:
                 return "Context search not available", False
             
             # Use the context search system's unified search method
-            search_result = self.context_search.search(query)
+            search_result = await self.context_search.search(query)
             
             if not search_result or search_result.result_size == 0:
                 return f"No results found.", False
@@ -800,7 +804,7 @@ class ContextManager:
             
         except Exception as e:
             self.logger.error(f"Error executing context search: {e}")
-            return f"Context search error: {str(e)}"
+            return f"Context search error: {str(e)}", False
     
     def should_give_up(self) -> bool:
         """Determine if the agent should give up on the proof."""

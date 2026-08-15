@@ -145,6 +145,12 @@ class ProofTree:
             
             Returns: (conclusion_str, hypotheses_str)
             """
+            if hasattr(goal, "conclusion"):
+                hypotheses = getattr(goal, "hypotheses", ())
+                hyps_str = "\n".join(
+                    f"{entry.name}: {entry.type_text}" for entry in hypotheses
+                )
+                return (str(goal.conclusion).strip(), hyps_str)
             if hasattr(goal, 'ty'):
                 goal_full = str(goal.ty).strip()
                 
