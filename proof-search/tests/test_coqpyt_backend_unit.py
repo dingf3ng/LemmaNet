@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.coq_interface import CoqInterface
-from backend.coqpyt_backend import CoqPytBackend
+from backend.coqpyt_backend import CoqLibraryPath, CoqPytBackend
 from backend.prover_backend import (
     Checkpoint, CommandRejectedError, InvalidCheckpointError, InvalidLifecycleError, LifecycleState,
     ProverProtocolError, SourceLocation, TheoremIdentity,
@@ -23,6 +23,7 @@ class ScriptedCoqInterface:
 
     def __init__(self, file_path, **_options):
         self.file_path = Path(file_path)
+        self.options = _options
         self.last_error = None
         self.commands = []
         self.proof_file = SimpleNamespace(current_goals=None)
@@ -159,6 +160,33 @@ def test_partial_open_failure_closes_and_removes_working_copy(theorem):
 
     assert backend.lifecycle is LifecycleState.CLOSED
     assert not list(theorem.source.path.parent.glob("lemmanet_backend_*.v"))
+
+
+def test_open_uses_isolated_workspace_with_original_module_name(theorem, tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    backend = CoqPytBackend(
+        interface_factory=ScriptedCoqInterface,
+        library_paths=(CoqLibraryPath(library, "Example"),),
+        coqproject_extra_options=("-arg -w",),
+    )
+
+    run(backend.open(theorem))
+    interface = backend._interface
+    assert interface is not None
+    working_path = interface.file_path
+    working_directory = working_path.parent
+    assert working_path.name == theorem.source.path.name
+    assert working_directory != theorem.source.path.parent
+    assert interface.options["workspace"] == str(working_directory)
+    assert interface.options["library_paths"] == [
+        {"path": str(library.resolve()), "name": "Example"}
+    ]
+    assert interface.options["auto_setup_coqproject"] is True
+    assert interface.options["coqproject_extra_options"] == ["-arg -w"]
+
+    run(backend.close())
+    assert not working_directory.exists()
 
 
 def test_close_before_open_is_idempotent():

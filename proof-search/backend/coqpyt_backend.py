@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
-from uuid import uuid4
+from typing import Callable, Iterable
 
 from .coq_interface import CoqInterface
 from .prover_backend import (
@@ -19,11 +19,20 @@ from .prover_backend import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class CoqLibraryPath:
+    """Rocq physical-to-logical library mapping used to build `_CoqProject`."""
+
+    path: Path
+    logical_name: str
+
+
 class CoqPytBackend(ProverBackend):
     """Expose CoqInterface through the asynchronous backend contract.
 
-    CoqPyt edits its input file, so this adapter works on a sibling temporary
-    copy. The source named by ``TheoremIdentity`` changes only through an
+    CoqPyt edits its input file, so this adapter works in a private temporary
+    workspace. The copy keeps the source basename for Rocq module identity.
+    The source named by ``TheoremIdentity`` changes only through an
     explicit save to that path.
     """
 
@@ -32,13 +41,18 @@ class CoqPytBackend(ProverBackend):
     def __init__(
         self, *, timeout: int = 10,
         interface_factory: Callable[..., CoqInterface] = CoqInterface,
+        library_paths: Iterable[CoqLibraryPath] = (),
+        coqproject_extra_options: Iterable[str] = (),
     ) -> None:
         self._timeout = timeout
         self._interface_factory = interface_factory
+        self._library_paths = tuple(library_paths)
+        self._coqproject_extra_options = tuple(coqproject_extra_options)
         self._lifecycle = LifecycleState.CREATED
         self._interface: CoqInterface | None = None
         self._theorem: TheoremIdentity | None = None
         self._working_path: Path | None = None
+        self._temporary_directory: tempfile.TemporaryDirectory[str] | None = None
         self._backend_token = object()
         self._session_token: object | None = None
         self._revision = 0
@@ -74,12 +88,23 @@ class CoqPytBackend(ProverBackend):
         source = theorem.source.path.resolve()
         if not source.is_file():
             raise ProverProtocolError(f"Rocq source does not exist: {source}")
-        workspace = (theorem.source.workspace or source.parent).resolve()
-        working_path = source.parent / f"lemmanet_backend_{uuid4().hex}.v"
-        shutil.copyfile(source, working_path)
+        temporary_directory = tempfile.TemporaryDirectory(prefix="lemmanet_coqpyt_")
+        working_path = Path(temporary_directory.name) / source.name
+        shutil.copy2(source, working_path)
+        library_paths = [
+            {"path": str(mapping.path.resolve()), "name": mapping.logical_name}
+            for mapping in self._library_paths
+        ]
         interface = self._interface_factory(
-            str(working_path), workspace=str(workspace), timeout=self._timeout
+            str(working_path), workspace=temporary_directory.name,
+            library_paths=library_paths,
+            auto_setup_coqproject=bool(
+                library_paths or self._coqproject_extra_options
+            ),
+            coqproject_extra_options=list(self._coqproject_extra_options),
+            timeout=self._timeout,
         )
+        self._temporary_directory = temporary_directory
         self._working_path = working_path
         self._interface = interface
         try:
@@ -239,13 +264,15 @@ class CoqPytBackend(ProverBackend):
         )
 
     async def close(self) -> None:
-        interface, working_path = self._interface, self._working_path
+        interface = self._interface
+        temporary_directory = self._temporary_directory
         self._interface = None
         self._working_path = None
+        self._temporary_directory = None
         self._checkpoints.clear()
         self._session_token = None
         self._lifecycle = LifecycleState.CLOSED
         if interface is not None:
             await asyncio.to_thread(interface.close)
-        if working_path is not None:
-            working_path.unlink(missing_ok=True)
+        if temporary_directory is not None:
+            temporary_directory.cleanup()
