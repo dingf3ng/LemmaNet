@@ -36,10 +36,19 @@ class InteractiveConfig:
     enabled: bool = False
 
 @dataclass
+class BackendConfig:
+    """Selected prover backend."""
+    name: str = "rocq"
+
+
+
+
+@dataclass
 class ProofAgentConfig:
     """Main configuration for the proof agent."""
     llm: LLMConfig
     coq: CoqConfig
+    backend: BackendConfig = field(default_factory=BackendConfig)
     interactive: InteractiveConfig = field(default_factory=InteractiveConfig)
 
     # General settings
@@ -82,6 +91,7 @@ class ProofAgentConfig:
         return cls(
             llm=LLMConfig(**llm_config),
             coq=CoqConfig(**config_dict.get('coq', {})),
+            backend=BackendConfig(**config_dict.get('backend', {})),
             interactive=InteractiveConfig(**config_dict.get('interactive', {})),
             log_level=config_dict.get("log_level", "INFO"),
             log_file=config_dict.get("log_file"),
@@ -140,6 +150,7 @@ class ProofAgentConfig:
         config_dict = {
             'llm': asdict(self.llm),
             'coq': asdict(self.coq),
+            'backend': asdict(self.backend),
             'enable_rollback': self.enable_rollback,
             'log_level': self.log_level,
             'log_file': self.log_file,
@@ -153,7 +164,7 @@ class ProofAgentConfig:
         """Update configuration from dictionary."""
         for key, value in updates.items():
             if hasattr(self, key):
-                if key in ['llm', 'coq']:
+                if key in ['llm', 'coq', 'backend']:
                     # Update nested config objects
                     config_obj = getattr(self, key)
                     for sub_key, sub_value in value.items():

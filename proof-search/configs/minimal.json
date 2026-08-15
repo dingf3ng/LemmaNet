@@ -1,4 +1,5 @@
 {
+  "backend": {"name": "rocq"},
   "llm": {
     "model": "openai/gpt-4.1",
     "temperature": 0.0,
