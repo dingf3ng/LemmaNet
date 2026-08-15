@@ -363,40 +363,6 @@ class ProverCommandSearch:
             result.output, result.command, query_type, goal_context
         )
 
-    async def search_lemma(
-        self, lemma_name: str, goal_context: str = ""
-    ) -> SearchResult:
-        return await self._query(
-            f"Search {lemma_name}.", "search_lemma", goal_context
-        )
-
-    async def search_pattern(
-        self, pattern: str, goal_context: str = ""
-    ) -> SearchResult:
-        if not pattern.startswith("(") and not pattern.endswith(")"):
-            pattern = f"({pattern})"
-        return await self._query(
-            f"Search {pattern}.", "search_pattern", goal_context
-        )
-
-    async def print_definition(self, identifier: str) -> SearchResult:
-        return await self._query(f"Print {identifier}.", "print_definition")
-
-    async def print_assumptions(self, identifier: str | None = None) -> SearchResult:
-        suffix = f" {identifier}" if identifier else ""
-        return await self._query(
-            f"Print Assumptions{suffix}.", "print_assumptions"
-        )
-
-    async def locate_definition(self, identifier: str) -> SearchResult:
-        return await self._query(f"Locate {identifier}.", "locate")
-
-    async def about_identifier(self, identifier: str) -> SearchResult:
-        return await self._query(f"About {identifier}.", "about")
-
-    async def check_term(self, term: str) -> SearchResult:
-        return await self._query(f"Check {term}.", "check")
-
     async def auto_search(
         self, search_request: str, goal_context: str = ""
     ) -> SearchResult:
@@ -405,39 +371,11 @@ class ProverCommandSearch:
             return self._create_search_result(
                 "No results found.", command, "direct_search", goal_context
             )
-        if not command.endswith("."):
-            command += "."
         query_type = command.split(maxsplit=1)[0].lower()
         if query_type == "search":
             query_type = "direct_search"
         return await self._query(command, query_type, goal_context)
 
-    async def execute_query(
-        self,
-        query_type: str,
-        identifier: str | None = None,
-        pattern: str | None = None,
-        goal_context: str = "",
-    ) -> SearchResult:
-        normalized = query_type.lower()
-        if normalized in {"search", "search_lemma"} and identifier:
-            return await self.search_lemma(identifier, goal_context)
-        if normalized == "search_pattern" and pattern:
-            return await self.search_pattern(pattern, goal_context)
-        if normalized == "print" and identifier:
-            return await self.print_definition(identifier)
-        if normalized == "print_assumptions":
-            return await self.print_assumptions(identifier)
-        if normalized == "locate" and identifier:
-            return await self.locate_definition(identifier)
-        if normalized == "about" and identifier:
-            return await self.about_identifier(identifier)
-        if normalized == "check" and identifier:
-            return await self.check_term(identifier)
-        message = f"Invalid query arguments for {query_type}"
-        return self._create_search_result(
-            message, query_type, normalized, goal_context
-        )
 
 
 class ContextSearch:
@@ -463,14 +401,3 @@ class ContextSearch:
                 metadata={"query": query, "error": str(error)},
                 result_size=len(message),
             )
-
-    async def execute_query(
-        self,
-        query_type: str,
-        identifier: str | None = None,
-        pattern: str | None = None,
-        goal_context: str = "",
-    ) -> SearchResult:
-        return await self.command_search.execute_query(
-            query_type, identifier, pattern, goal_context
-        )

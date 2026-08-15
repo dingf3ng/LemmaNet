@@ -7,8 +7,8 @@ import pytest
 
 from backend.fake_backend import FakeProverBackend, InvalidCheckpointError
 from backend.prover_backend import (
-    CommandRejectedError, InvalidLifecycleError, LifecycleState,
-    SourceLocation, TheoremIdentity,
+    CommandKind, CommandRejectedError, HelperLemmaSpec,
+    InvalidLifecycleError, LifecycleState, SourceLocation, TheoremIdentity,
 )
 
 
@@ -28,6 +28,17 @@ def test_open_named_theorem_exposes_context_and_goal(theorem):
     assert state.goals[0].conclusion == "P /\\ Q -> Q /\\ P"
     assert [entry.name for entry in state.context.local_entries] == ["P", "Q"]
     assert backend.lifecycle is LifecycleState.OPEN
+
+
+def test_native_command_policy_is_exposed_by_backend():
+    backend = FakeProverBackend()
+    commands = backend.helper_lemma_commands(HelperLemmaSpec("Hcomm", "P /\\ Q"))
+
+    assert commands.declaration == "assert (Hcomm: P /\\ Q)"
+    assert backend.classify_command(commands.open_scope) is CommandKind.STRUCTURAL
+    assert backend.classify_command("Admitted.") is CommandKind.UNSOUND_COMPLETION
+    assert backend.classify_command("Abort.") is CommandKind.ABORT
+    assert backend.automation_command() is None
 
 
 def test_successful_tactic_and_rejection_is_atomic(theorem):

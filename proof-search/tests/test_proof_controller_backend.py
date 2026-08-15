@@ -10,7 +10,7 @@ from agent.context_search import ContextSearch
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController
 from backend.fake_backend import FakeProverBackend
-from backend.prover_backend import SourceLocation, TheoremIdentity
+from backend.prover_backend import HelperLemmaSpec, SourceLocation, TheoremIdentity
 
 
 def run(coroutine):
@@ -78,7 +78,7 @@ class DeterministicContextManager:
         return False
 
     def handle_helper_lemma_call(self, content, _tool_call_id):
-        return f"assert ({content['name']}: {content['statement']})"
+        return HelperLemmaSpec(content["name"], content["statement"])
 
     def get_similar_history(self, goal, n=5):
         return self.tactic_history.get_similar_history(goal, n)

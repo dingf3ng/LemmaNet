@@ -3,9 +3,9 @@
 from pathlib import Path
 
 from .prover_backend import (
-    BackendCapabilities, Checkpoint, CommandRejectedError, CommandResult,
+    BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidCheckpointError, InvalidLifecycleError,
-    LifecycleState, ProofState, ProverBackend,
+    HelperLemmaCommands, HelperLemmaSpec, LifecycleState, ProofState, ProverBackend,
     ProverFeedback, ProvingContext, QueryResult, SavedProofCertificate,
     TheoremIdentity,
 )
@@ -75,6 +75,19 @@ class FakeProverBackend(ProverBackend):
             self._lifecycle = LifecycleState.COMPLETE
         return CommandResult(command, self._state)
 
+    def classify_command(self, command: str) -> CommandKind:
+        normalized = command.strip().lower().removesuffix(".")
+        if normalized == "abort":
+            return CommandKind.ABORT
+        if normalized in {"admit", "admitted"}:
+            return CommandKind.UNSOUND_COMPLETION
+        if normalized in {"{", "}"}:
+            return CommandKind.STRUCTURAL
+        return CommandKind.PROOF_STEP
+
+    def automation_command(self) -> str | None:
+        return None
+
     async def checkpoint(self) -> Checkpoint:
         self._require("checkpoint", LifecycleState.OPEN, LifecycleState.COMPLETE)
         state = await self.state()
@@ -91,6 +104,13 @@ class FakeProverBackend(ProverBackend):
         self._commands = list(commands)
         self._lifecycle = LifecycleState.OPEN if self._state.goals else LifecycleState.COMPLETE
         return self._state
+
+    def helper_lemma_commands(
+        self, spec: HelperLemmaSpec
+    ) -> HelperLemmaCommands:
+        return HelperLemmaCommands(
+            f"assert ({spec.name}: {spec.statement})", "{", "}"
+        )
 
     async def query(self, command: str) -> QueryResult:
         self._require("query", LifecycleState.OPEN, LifecycleState.COMPLETE)

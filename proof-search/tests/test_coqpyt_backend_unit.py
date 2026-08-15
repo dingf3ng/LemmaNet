@@ -9,7 +9,8 @@ import pytest
 from backend.coqpyt_session import CoqPytSession
 from backend.coqpyt_backend import CoqLibraryPath, CoqPytBackend
 from backend.prover_backend import (
-    Checkpoint, CommandRejectedError, InvalidCheckpointError, InvalidLifecycleError, LifecycleState,
+    Checkpoint, CommandKind, CommandRejectedError, HelperLemmaSpec,
+    InvalidCheckpointError, InvalidLifecycleError, LifecycleState,
     ProverProtocolError, SourceLocation, TheoremIdentity,
 )
 
@@ -97,6 +98,16 @@ def theorem(tmp_path):
         "Proof. Admitted.\n", encoding="utf-8"
     )
     return TheoremIdentity(SourceLocation(source, tmp_path), "demo_theorem")
+
+
+def test_rocq_backend_owns_native_command_syntax():
+    backend = CoqPytBackend(session_factory=ScriptedCoqPytSession)
+    commands = backend.helper_lemma_commands(HelperLemmaSpec("Hcomm", "P /\\ Q"))
+
+    assert commands.declaration == "assert (Hcomm: P /\\ Q)"
+    assert (commands.open_scope, commands.close_scope) == ("{", "}")
+    assert backend.classify_command("admit.") is CommandKind.UNSOUND_COMPLETION
+    assert backend.automation_command() == "hammer."
 
 
 def test_adapter_contract(theorem, tmp_path):

@@ -9,7 +9,7 @@ from litellm.exceptions import RateLimitError as LiteLLMRateLimitError
 
 from agent.history_recorder import TacticHistoryManager
 from agent.context_search import ContextSearch
-from backend.prover_backend import ProofState, ProverBackend
+from backend.prover_backend import HelperLemmaSpec, ProofState, ProverBackend
 from utils.logger import setup_logger, clean_ansi_codes
 from utils.coq_utils import *
 
@@ -634,11 +634,10 @@ class ContextManager:
         
         return tool_response
 
-    def handle_helper_lemma_call(self, helper_lemma_data: dict, tool_call_id: str) -> str:
-        """
-        Handle helper_lemma tool calls by constructing the assert tactic.
-        The controller applies the opening brace as a separate proof step.
-        """
+    def handle_helper_lemma_call(
+        self, helper_lemma_data: dict, tool_call_id: str
+    ) -> HelperLemmaSpec:
+        """Return the prover-independent helper lemma selected by the agent."""
         purpose = helper_lemma_data.get('purpose', '').strip()
         statement = helper_lemma_data.get('statement', '').strip()
         name = helper_lemma_data.get('name', '').strip()
@@ -647,25 +646,17 @@ class ContextManager:
             self.logger.warning("⚠️  Helper lemma name missing or generic; generating one.")
             name = generate_helper_lemma_name(statement)
 
-        assert_statement = f"assert ({name}: {statement})"
-
         self.last_action_info.update({
-            "helper_lemma": assert_statement,
+            "helper_lemma": {"name": name, "statement": statement},
             "helper_lemma_purpose": purpose,
         })
         self.logger.info(f"🔧 Helper lemma proposed: {name}")
         self.logger.info(f"   Purpose: {purpose}")
         self.logger.info(f"   Statement: {statement}")
-        self.logger.info(f"   Generated tactic: {assert_statement}")
-
-        return assert_statement
+        return HelperLemmaSpec(name=name, statement=statement)
 
     def get_tactic(self, tactic_content: str, tool_call_id: str) -> str:
-        # Ensure proper formatting
-        if not tactic_content.endswith('.') and not tactic_content.lower() == 'qed':
-            tactic_content += '.'
-               
-        return tactic_content
+        return tactic_content.strip()
 
     def get_action(self, context_prompt: str, role: str = "user", tool_call_id: str = None, tool_success: bool = False) -> tuple[dict, str]:
         """

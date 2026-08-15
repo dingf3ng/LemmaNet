@@ -13,7 +13,8 @@ from typing import Callable, Iterable
 
 from .coqpyt_session import CoqPytSession
 from .prover_backend import (
-    BackendCapabilities, Checkpoint, CommandRejectedError, CommandResult,
+    BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
+    HelperLemmaCommands, HelperLemmaSpec,
     ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidCheckpointError, InvalidLifecycleError,
     LifecycleState, ProofState, ProverBackend, ProverFeedback,
     ProverProtocolError, ProverTimeoutError, ProvingContext, QueryResult,
@@ -261,6 +262,19 @@ class CoqPytBackend(ProverBackend):
             self._lifecycle = LifecycleState.COMPLETE
         return CommandResult(command, state)
 
+    def classify_command(self, command: str) -> CommandKind:
+        normalized = command.strip().lower().removesuffix(".")
+        if normalized == "abort":
+            return CommandKind.ABORT
+        if normalized in {"admit", "admitted"}:
+            return CommandKind.UNSOUND_COMPLETION
+        if normalized in {"{", "}"}:
+            return CommandKind.STRUCTURAL
+        return CommandKind.PROOF_STEP
+
+    def automation_command(self) -> str | None:
+        return "hammer."
+
     async def checkpoint(self) -> Checkpoint:
         self._require("checkpoint", LifecycleState.OPEN, LifecycleState.COMPLETE)
         assert self._session is not None
@@ -291,6 +305,13 @@ class CoqPytBackend(ProverBackend):
         if state.is_complete:
             self._lifecycle = LifecycleState.COMPLETE
         return state
+
+    def helper_lemma_commands(
+        self, spec: HelperLemmaSpec
+    ) -> HelperLemmaCommands:
+        return HelperLemmaCommands(
+            f"assert ({spec.name}: {spec.statement})", "{", "}"
+        )
 
     async def query(self, command: str) -> QueryResult:
         self._require("query", LifecycleState.OPEN, LifecycleState.COMPLETE)

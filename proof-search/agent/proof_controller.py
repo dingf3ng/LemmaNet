@@ -8,8 +8,10 @@ from agent.context_manager import ContextManager
 from agent.proof_tree import ProofTree
 from backend.prover_backend import (
     Checkpoint,
+    CommandKind,
     CommandRejectedError,
     Goal,
+    HelperLemmaCommands,
     ProofState,
     ProverBackend,
     ProverBackendError,
@@ -94,7 +96,7 @@ class ProofController:
         self._initial_checkpoint: Checkpoint | None = None
         self._last_error = ""
 
-        self.helper_lemma_stack: list[str] = []
+        self.helper_lemma_stack: list[HelperLemmaCommands] = []
         self.MAX_HELPER_LEMMA_DEPTH = 3
 
         self.enable_recording = enable_recording
@@ -351,9 +353,11 @@ class ProofController:
                         proof_state["goals"],
                     )
                     continue
-                tactic = self.context_manager.handle_helper_lemma_call(
+                helper_spec = self.context_manager.handle_helper_lemma_call(
                     decision_content, tool_call_id
                 )
+                helper_commands = self.backend.helper_lemma_commands(helper_spec)
+                tactic = helper_commands.declaration
                 if self.recorder:
                     self.recorder.record_helper_lemma(tactic)
                 accepted = await self._apply_and_record(tactic, source="agent")
@@ -365,12 +369,17 @@ class ProofController:
                     )
                     yield self._failed_step(tactic, self._last_error, proof_state["goals"])
                     continue
-                brace_accepted = await self._apply_and_record("{", source="agent")
-                if not brace_accepted:
+                scope_opened = await self._apply_and_record(
+                    helper_commands.open_scope, source="agent"
+                )
+                if not scope_opened:
                     raise ProverBackendError(
                         "backend rejected helper-lemma opening command"
                     )
-                self.helper_lemma_stack.append("{")
+                self._tactics_with_states[-1].update(
+                    helper_scope="open", helper_commands=helper_commands
+                )
+                self.helper_lemma_stack.append(helper_commands)
                 clear_error_tracking()
                 last_tool_success = True
                 cached = (
@@ -395,19 +404,15 @@ class ProofController:
             tactic = self.context_manager.get_tactic(
                 decision_content, tool_call_id
             )
-            if tactic.startswith(("Search", "Print", "Check", "About", "Locate")):
-                self.gen_step_count -= 1
-                consecutive_queries += 1
-                prompt = await self.context_manager.handle_query_call(
-                    tactic, tool_call_id
-                )
-                continue
-            if tactic.lower() in {"abort.", "abort"}:
+            command_kind = self.backend.classify_command(tactic)
+            if command_kind is CommandKind.ABORT:
                 self.give_up = True
                 break
-            if tactic.lower() in {"admitted.", "admit."}:
+            if command_kind is CommandKind.UNSOUND_COMPLETION:
                 consecutive_errors += 1
-                yield self._failed_step(tactic, "Admitted not allowed", self.goals())
+                yield self._failed_step(
+                    tactic, "Incomplete proof commands are not allowed", self.goals()
+                )
                 continue
             if tactic in error_tactics:
                 consecutive_errors += 1
@@ -424,9 +429,16 @@ class ProofController:
                 error_tactics.append(tactic)
                 self.failed_tactics.append(tactic)
                 failed_error = self._last_error
-                if consecutive_errors == self.max_errors + 1 and self.enable_hammer:
-                    accepted = await self._apply_and_record("hammer.", source="agent")
-                    applied_tactic = "hammer."
+                automation = self.backend.automation_command()
+                if (
+                    consecutive_errors == self.max_errors + 1
+                    and self.enable_hammer
+                    and automation is not None
+                ):
+                    accepted = await self._apply_and_record(
+                        automation, source="agent"
+                    )
+                    applied_tactic = automation
                 if not accepted:
                     prompt = self._rejection_prompt(tactic, consecutive_errors)
                     yield self._failed_step(tactic, failed_error, proof_state["goals"])
@@ -440,8 +452,14 @@ class ProofController:
                 break
 
             if self.helper_lemma_stack:
-                closed = await self._apply_and_record("}", source="agent")
+                helper_commands = self.helper_lemma_stack[-1]
+                closed = await self._apply_and_record(
+                    helper_commands.close_scope, source="agent"
+                )
                 if closed:
+                    self._tactics_with_states[-1].update(
+                        helper_scope="close", helper_commands=helper_commands
+                    )
                     self.helper_lemma_stack.pop()
                     self._record_last_helper_lemma()
                     prompt = (
@@ -497,9 +515,7 @@ class ProofController:
         return True
 
     async def apply_user_tactic(self, tactic: str) -> bool:
-        if not tactic.endswith(".") and tactic not in {"{", "}"}:
-            tactic += "."
-        accepted = await self._apply_and_record(tactic, source="user")
+        accepted = await self._apply_and_record(tactic.strip(), source="user")
         if accepted and self.state.is_complete:
             self.is_successful = True
         return accepted
@@ -521,7 +537,7 @@ class ProofController:
             return {"success": False, "message": "Rollback steps must be positive"}
 
         target_index = max(0, len(history) - rb_steps)
-        if target_index and history[target_index].get("tactic", "").strip() == "{":
+        if target_index and history[target_index].get("helper_scope") == "open":
             target_index -= 1
         rollback_distance = len(history) - target_index
         target_step = history[target_index - 1]["step_number"] if target_index else 0
@@ -573,7 +589,7 @@ class ProofController:
         goals = self.goals()
         hypotheses = self.hypotheses()
         self.proof_tree.add_node(
-            tactic="Proof.",
+            tactic="proof start",
             goals_before=goals,
             goals_after=goals,
             hypotheses_before=hypotheses,
@@ -632,11 +648,17 @@ class ProofController:
         }
 
     async def _replay_helper_lemma_proof(self, tactics: List[str]) -> bool:
-        if not tactics or tactics[-1] != "}":
+        if not self.helper_lemma_stack:
+            return False
+        helper_commands = self.helper_lemma_stack[-1]
+        if not tactics or tactics[-1] != helper_commands.close_scope:
             return False
         for tactic in tactics:
             if not await self._apply_and_record(tactic, source="agent"):
                 return False
+        self._tactics_with_states[-1].update(
+            helper_scope="close", helper_commands=helper_commands
+        )
         self.helper_lemma_stack.pop()
         return True
 
@@ -645,7 +667,7 @@ class ProofController:
             (
                 index
                 for index in range(len(self._tactics_with_states) - 1, -1, -1)
-                if self._tactics_with_states[index]["tactic"] == "{"
+                if self._tactics_with_states[index].get("helper_scope") == "open"
             ),
             None,
         )
@@ -717,7 +739,11 @@ class ProofController:
             feedback += "\nPreviously successful tactics for similar goals:\n"
             for index, entry in enumerate(similar, 1):
                 tactic = clean_ansi_codes(str(entry.get("tactic", ""))).strip()
-                if tactic in {"", "{", "}"}:
+                if (
+                    not tactic
+                    or self.backend.classify_command(tactic)
+                    is CommandKind.STRUCTURAL
+                ):
                     continue
                 previous_goal = clean_ansi_codes(
                     str(entry.get("goals_before", ""))
@@ -737,16 +763,15 @@ class ProofController:
         return feedback
 
     def _refresh_helper_lemma_stack_from_history(self) -> None:
-        depth = 0
+        stack: list[HelperLemmaCommands] = []
         for state in self._tactics_with_states:
-            tactic = state.get("tactic", "").strip()
-            if tactic == "{":
-                depth += 1
-            elif tactic == "}":
-                depth = max(0, depth - 1)
-        self.helper_lemma_stack = ["{"] * min(
-            depth, self.MAX_HELPER_LEMMA_DEPTH
-        )
+            scope = state.get("helper_scope")
+            commands = state.get("helper_commands")
+            if scope == "open" and isinstance(commands, HelperLemmaCommands):
+                stack.append(commands)
+            elif scope == "close" and stack:
+                stack.pop()
+        self.helper_lemma_stack = stack[-self.MAX_HELPER_LEMMA_DEPTH :]
 
     def _successful_step(self, tactic: str) -> Dict[str, Any]:
         return {

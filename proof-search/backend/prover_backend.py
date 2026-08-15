@@ -62,6 +62,13 @@ class FeedbackSeverity(Enum):
     ERROR = "error"
 
 
+class CommandKind(Enum):
+    PROOF_STEP = "proof_step"
+    ABORT = "abort"
+    UNSOUND_COMPLETION = "unsound_completion"
+    STRUCTURAL = "structural"
+
+
 @dataclass(frozen=True, slots=True)
 class ProverFeedback:
     message: str
@@ -89,6 +96,23 @@ class Checkpoint:
     _backend_token: object = field(repr=False)
     _session_token: object = field(repr=False)
     _payload: object = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class HelperLemmaSpec:
+    """Agent-selected helper lemma without prover syntax."""
+
+    name: str
+    statement: str
+
+
+@dataclass(frozen=True, slots=True)
+class HelperLemmaCommands:
+    """Backend-rendered native commands for one helper-lemma scope."""
+
+    declaration: str
+    open_scope: str
+    close_scope: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +203,14 @@ class ProverBackend(ABC):
     async def apply(self, command: str) -> CommandResult: ...
 
     @abstractmethod
+    def classify_command(self, command: str) -> CommandKind:
+        """Classify a native command for prover-independent agent policy."""
+
+    @abstractmethod
+    def automation_command(self) -> str | None:
+        """Return the native fallback automation command, if supported."""
+
+    @abstractmethod
     async def checkpoint(self) -> Checkpoint: ...
 
     @abstractmethod
@@ -186,6 +218,12 @@ class ProverBackend(ABC):
 
     @abstractmethod
     async def query(self, command: str) -> QueryResult: ...
+
+    @abstractmethod
+    def helper_lemma_commands(
+        self, spec: HelperLemmaSpec
+    ) -> HelperLemmaCommands:
+        """Render syntax only; the agent owns helper-lemma policy."""
 
     @abstractmethod
     async def save_proof(self, destination: Path, *, overwrite: bool = False
