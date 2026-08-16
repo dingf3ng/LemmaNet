@@ -231,7 +231,7 @@ For later milestones, record the date, container command, result, and relevant s
   - `ec15bd8ef2828b19d26f89879061c901b0122572` — restore verbose CLI startup, token, cache, cost, and final-status diagnostics; and
   - `dcffcd93b119aee2fb24d04da9c8cebe412df788` — add the explicitly gated, exactly-one-request live NTP4VC validation.
 - Compatibility layer: none. `backend.coq_interface` was deleted; external proof callers must use `ProverBackend` through the backend factory. `CoqPytSession` exists only inside the Rocq adapter and low-level diagnostics.
-- Post-Milestone 3 upstream synchronization: merged parent `main` tip `b9aff7b` through a standard `upstream` remote. Incoming legacy-interface changes were ported to the typed async backend; the compatibility layer remains absent.
+- Post-Milestone 3 upstream synchronization: merge commit `76d1c787bf20bd04ff12130097db9b804313283b` integrates parent `main` tip `b9aff7b72e69796f914c0b17cc75371765210d81` through the standard `upstream` remote. Incoming legacy-interface changes were ported to the typed async backend; the compatibility layer remains absent.
 - Known risks:
   - The first use of a new CoqPyt version/project identity remains slow because CoqPyt parses and serializes the imported Why3/Rocq context. The measured cold NTP4VC run took 453.85 seconds; the immediate warm repeat took 10.96 seconds. Random private paths no longer cause repeated misses.
   - NTP4VC startup depends on prebuilt Why3/Rocq artifacts and exact library mappings. A CoqPyt version change, source/import change, library-mapping change, or `_CoqProject` option change intentionally creates a new identity and pays the cold cost.
