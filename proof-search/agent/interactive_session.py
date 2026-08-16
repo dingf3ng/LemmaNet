@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from agent import visualizer
 from agent.proof_controller import ProofController
-from backend.prover_backend import ProverBackend
+from backend.prover_backend import HelperLemmaSpec, ProverBackend
+from utils.coq_utils import generate_helper_lemma_name
 from utils.logger import setup_logger
 
 _COMMANDS = [
     "step",
     "run",
     "tactic ",
+    "lemma ",
+    "drop",
+    "admit",
     "hint ",
     "rollback",
     "search ",
@@ -23,6 +28,18 @@ _COMMANDS = [
     "help",
     "quit",
 ]
+
+_NAMED_LEMMA_RE = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_']*)\s*:\s*(.+)$", re.DOTALL
+)
+
+
+def _split_lemma_arg(argument: str) -> Tuple[str, str]:
+    """Split an optional helper name from its prover-independent statement."""
+    match = _NAMED_LEMMA_RE.match(argument.strip())
+    if match:
+        return match.group(1).strip(), match.group(2).strip()
+    return "", argument.strip()
 
 
 class InteractiveSessionManager:
@@ -83,7 +100,7 @@ class InteractiveSessionManager:
     async def _repl(self) -> None:
         while not self._done:
             try:
-                raw = input("autorocq> ").strip()
+                raw = input(self._prompt()).strip()
             except (EOFError, KeyboardInterrupt):
                 self._do_quit()
                 return
@@ -96,6 +113,12 @@ class InteractiveSessionManager:
                 await self._do_run()
             elif command == "tactic":
                 await self._do_user_tactic(argument.strip())
+            elif command == "lemma":
+                await self._do_lemma(argument.strip())
+            elif command == "drop":
+                await self._do_drop()
+            elif command == "admit":
+                await self._do_admit()
             elif command == "hint":
                 self._do_hint(argument.strip())
             elif command == "rollback":
@@ -122,6 +145,17 @@ class InteractiveSessionManager:
             else:
                 print(f"Unknown command: {command!r}")
 
+    def _prompt(self) -> str:
+        """Show the innermost helper scope in the interactive prompt."""
+        open_lemmas = self.controller.helper_lemma_context()
+        if not open_lemmas:
+            return "lemmanet> "
+        name = open_lemmas[-1]["name"] or "lemma"
+        depth = len(open_lemmas)
+        if depth == 1:
+            return f"lemmanet[{name}]> "
+        return f"lemmanet[{name} @{depth}]> "
+
     async def _do_step(self) -> None:
         result = await self._advance_one()
         if result is None:
@@ -146,12 +180,21 @@ class InteractiveSessionManager:
                 return
 
     async def _do_user_tactic(
-        self, tactic: str, *, silent: bool = False
+        self,
+        tactic: str,
+        *,
+        silent: bool = False,
+        record_helper_lemma: bool = True,
+        allow_unsound: bool = False,
     ) -> None:
         if not tactic:
             print("Usage: tactic <tactic_string>")
             return
-        accepted = await self.controller.apply_user_tactic(tactic)
+        accepted = await self.controller.apply_user_tactic(
+            tactic,
+            record_helper_lemma=record_helper_lemma,
+            allow_unsound=allow_unsound,
+        )
         if not accepted:
             print(f"Tactic failed: {self.controller.last_error()}")
             return
@@ -162,6 +205,61 @@ class InteractiveSessionManager:
             self._done = True
         elif not silent:
             self._display_state()
+
+    async def _do_lemma(self, argument: str) -> None:
+        if not self.controller.helper_lemma_enabled():
+            print("Helper lemmas are disabled for this session.")
+            return
+        if not argument:
+            print("Usage: lemma [<name>:] <statement>")
+            return
+        name, statement = _split_lemma_arg(argument)
+        if not name or name == "H":
+            name = generate_helper_lemma_name(statement)
+        result = await self.controller.open_helper_lemma(
+            HelperLemmaSpec(name=name, statement=statement), source="user"
+        )
+        if not result["success"]:
+            print(
+                visualizer.render_action("helper_lemma", result, False),
+                end="",
+            )
+            return
+        if result["replayed"]:
+            print("Helper lemma replayed from history.")
+        else:
+            print(
+                "Now proving helper lemma "
+                f"{name} (depth {result['depth']}/"
+                f"{self.controller.MAX_HELPER_LEMMA_DEPTH})."
+            )
+        self._display_state()
+
+    async def _do_drop(self) -> None:
+        result = await self.controller.abandon_helper_lemma()
+        if not result["success"]:
+            print(result["message"])
+            return
+        label = result["name"] or result["assert_statement"]
+        print(
+            f"Dropped helper lemma {label} "
+            f"({result['rollback_distance']} step(s) removed)."
+        )
+        self._display_state()
+
+    async def _do_admit(self) -> None:
+        if not self.controller.helper_lemma_context():
+            print("admit is only available inside a helper lemma sub-proof.")
+            return
+        print(
+            "Admitting this helper sub-proof; use drop or rollback to remove it "
+            "before saving a sound certificate."
+        )
+        await self._do_user_tactic(
+            "admit.",
+            record_helper_lemma=False,
+            allow_unsound=True,
+        )
 
     def _do_hint(self, hint: str) -> None:
         if not hint:
@@ -201,6 +299,9 @@ class InteractiveSessionManager:
         print("  step              — agent takes one action")
         print("  run               — agent runs until proof state changes")
         print("  tactic <command>  — apply a native prover command")
+        print("  lemma [name:] P   — open a helper-lemma sub-proof")
+        print("  drop              — abandon the current helper sub-proof")
+        print("  admit             — admit the current helper sub-proof")
         print("  hint <text>       — inject guidance into the next agent step")
         print("  rollback [n]      — undo the last n accepted commands")
         print("  search <command>  — run a native context query")
@@ -230,24 +331,23 @@ class InteractiveSessionManager:
         return result
 
     def _display_state(self) -> None:
-        print(visualizer.render_state(self.controller.goals()))
+        print(
+            visualizer.render_state(
+                self.controller.goals(),
+                open_lemmas=self.controller.helper_lemma_context(),
+            )
+        )
 
     @staticmethod
     def _report(result) -> None:
+        """Report only outcomes not already rendered by the controller."""
         result_type = result.get("type")
         if result_type == "tactic":
-            tactic = result.get("tactic", "?")
-            success = result.get("success", False)
-            print(visualizer.render_action("tactic", tactic, success), end="")
-            if success and result.get("proof_complete"):
+            if result.get("success") and result.get("proof_complete"):
                 print("Proof complete.")
-            elif not success:
+            elif not result.get("success"):
                 print(f"  — {result.get('error', '')}")
-        elif result_type == "rollback":
-            print(
-                f"Agent rolled back {result.get('distance', 0)} step(s)."
-                if result.get("success")
-                else "Agent rollback failed."
-            )
+        elif result_type == "rollback" and not result.get("success"):
+            print("Agent rollback failed.")
         elif result_type == "done":
             print("Proof complete." if result.get("success") else "Session ended.")

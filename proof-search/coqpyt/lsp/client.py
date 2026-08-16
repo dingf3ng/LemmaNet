@@ -145,7 +145,16 @@ class LspClient(object):
         result_dict = self.lsp_endpoint.call_method(
             "textDocument/definition", textDocument=textDocument, position=position
         )
-        return [structs.Location(**l) for l in result_dict]
+        if isinstance(result_dict, list):
+            return [
+                structs.Location(**item)
+                if "uri" in item
+                else structs.LinkLocation(**item)
+                for item in result_dict
+            ]
+        if "uri" in result_dict:
+            return [structs.Location(**result_dict)]
+        return [structs.LinkLocation(**result_dict)]
 
     def typeDefinition(self, textDocument, position):
         """
@@ -155,9 +164,18 @@ class LspClient(object):
         :param Position position: The position inside the text document.
         """
         result_dict = self.lsp_endpoint.call_method(
-            "textDocument/definition", textDocument=textDocument, position=position
+            "textDocument/typeDefinition", textDocument=textDocument, position=position
         )
-        return [structs.Location(**l) for l in result_dict]
+        if isinstance(result_dict, list):
+            return [
+                structs.Location(**item)
+                if "uri" in item
+                else structs.LinkLocation(**item)
+                for item in result_dict
+            ]
+        if "uri" in result_dict:
+            return structs.Location(**result_dict)
+        return structs.LinkLocation(**result_dict)
 
     def signatureHelp(self, textDocument, position):
         """
@@ -204,28 +222,6 @@ class LspClient(object):
         """
         result_dict = self.lsp_endpoint.call_method(
             "textDocument/declaration", textDocument=textDocument, position=position
-        )
-        if "uri" in result_dict:
-            return structs.Location(**result_dict)
-
-        return [
-            structs.Location(**l) if "uri" in l else structs.LinkLocation(**l)
-            for l in result_dict
-        ]
-
-    def definition(self, textDocument, position):
-        """
-        The go to definition request is sent from the client to the server to resolve the declaration location of a
-        symbol at a given text document position.
-
-        The result type LocationLink[] got introduce with version 3.14.0 and depends in the corresponding client
-        capability `clientCapabilities.textDocument.declaration.linkSupport`.
-
-        :param TextDocumentItem textDocument: The text document.
-        :param Position position: The position inside the text document.
-        """
-        result_dict = self.lsp_endpoint.call_method(
-            "textDocument/definition", textDocument=textDocument, position=position
         )
         if "uri" in result_dict:
             return structs.Location(**result_dict)

@@ -113,12 +113,14 @@ class CoqLspClient(LspClient):
         self.__completed_operation.set()
 
     def __handle_file_progress(self, params: Dict):
-        coqFileProgressKind = CoqFileProgressParams.parse(params)
-        uri = coqFileProgressKind.textDocument.uri
+        coq_file_progress = CoqFileProgressParams.parse(params)
+        if coq_file_progress is None:
+            return
+        uri = coq_file_progress.textDocument.uri
         if uri not in self.file_progress:
-            self.file_progress[uri] = [coqFileProgressKind]
+            self.file_progress[uri] = [coq_file_progress]
         else:
-            self.file_progress[uri].append(coqFileProgressKind)
+            self.file_progress[uri].append(coq_file_progress)
 
     def __wait_for_operation(self):
         timeout = not self.__completed_operation.wait(self.lsp_endpoint.timeout)

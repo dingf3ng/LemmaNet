@@ -18,7 +18,7 @@ from backend.prover_backend import (
     SavedProofCertificate,
 )
 from utils.config import InteractiveConfig
-from utils.coq_utils import goal_diff, hints_from_error
+from utils.coq_utils import goal_diff, hints_from_error, parse_assert_statement
 from utils.logger import clean_ansi_codes, setup_logger
 from utils.recorder import create_proof_recorder
 
@@ -356,38 +356,25 @@ class ProofController:
                 helper_spec = self.context_manager.handle_helper_lemma_call(
                     decision_content, tool_call_id
                 )
-                helper_commands = self.backend.helper_lemma_commands(helper_spec)
-                tactic = helper_commands.declaration
-                if self.recorder:
-                    self.recorder.record_helper_lemma(tactic)
-                accepted = await self._apply_and_record(tactic, source="agent")
-                if not accepted:
+                helper_result = await self.open_helper_lemma(
+                    helper_spec,
+                    source="agent",
+                    purpose=decision_content.get("purpose", ""),
+                )
+                tactic = helper_result["assert_statement"]
+                if not helper_result["success"]:
                     consecutive_errors += 1
                     self.failed_tactics.append(tactic)
                     prompt = self._rejection_prompt(
                         tactic, consecutive_errors, helper=True
                     )
-                    yield self._failed_step(tactic, self._last_error, proof_state["goals"])
-                    continue
-                scope_opened = await self._apply_and_record(
-                    helper_commands.open_scope, source="agent"
-                )
-                if not scope_opened:
-                    raise ProverBackendError(
-                        "backend rejected helper-lemma opening command"
+                    yield self._failed_step(
+                        tactic, helper_result["error"], proof_state["goals"]
                     )
-                self._tactics_with_states[-1].update(
-                    helper_scope="open", helper_commands=helper_commands
-                )
-                self.helper_lemma_stack.append(helper_commands)
+                    continue
                 clear_error_tracking()
                 last_tool_success = True
-                cached = (
-                    self.tactic_history.find_helper_lemma_proof(tactic)
-                    if self.tactic_history
-                    else None
-                )
-                replayed = bool(cached) and await self._replay_helper_lemma_proof(cached)
+                replayed = helper_result["replayed"]
                 prompt = (
                     "Helper lemma replayed from history."
                     if replayed
@@ -452,16 +439,8 @@ class ProofController:
                 break
 
             if self.helper_lemma_stack:
-                helper_commands = self.helper_lemma_stack[-1]
-                closed = await self._apply_and_record(
-                    helper_commands.close_scope, source="agent"
-                )
-                if closed:
-                    self._tactics_with_states[-1].update(
-                        helper_scope="close", helper_commands=helper_commands
-                    )
-                    self.helper_lemma_stack.pop()
-                    self._record_last_helper_lemma()
+                closed = await self.close_helper_lemma_if_complete(source="agent")
+                if closed is not None:
                     prompt = (
                         "Helper lemma completed. Returned to the parent proof.\n\n"
                         f"## CURRENT PROOF TREE:\n"
@@ -514,11 +493,166 @@ class ProofController:
         self._tactics_with_states.append(record)
         return True
 
-    async def apply_user_tactic(self, tactic: str) -> bool:
-        accepted = await self._apply_and_record(tactic.strip(), source="user")
-        if accepted and self.state.is_complete:
+    def helper_lemma_enabled(self) -> bool:
+        """Return whether helper lemmas are enabled for this proof run."""
+        return self.context_manager.enable_helper_lemma
+
+    def helper_lemma_context(self) -> List[Dict[str, Any]]:
+        """Describe open helper scopes, outermost first."""
+        stack: List[Dict[str, Any]] = []
+        for index, state in enumerate(self._tactics_with_states):
+            scope = state.get("helper_scope")
+            commands = state.get("helper_commands")
+            if scope == "open" and isinstance(commands, HelperLemmaCommands):
+                name, statement = parse_assert_statement(commands.declaration)
+                stack.append({
+                    "assert_statement": commands.declaration,
+                    "name": name,
+                    "statement": statement,
+                    "brace_index": index,
+                })
+            elif scope == "close" and stack:
+                stack.pop()
+        return stack
+
+    async def open_helper_lemma(
+        self,
+        spec: HelperLemmaSpec,
+        *,
+        source: str = "agent",
+        purpose: str = "",
+    ) -> Dict[str, Any]:
+        """Open an agent-selected helper scope and replay a cached proof if found."""
+        commands = self.backend.helper_lemma_commands(spec)
+        result: Dict[str, Any] = {
+            "success": False,
+            "error": "",
+            "depth_exceeded": False,
+            "replayed": False,
+            "depth": len(self.helper_lemma_stack),
+            "assert_statement": commands.declaration,
+            "name": spec.name,
+            "statement": spec.statement,
+            "purpose": purpose,
+            "goals_after": self.goals(),
+            "hypotheses_after": self.hypotheses(),
+        }
+        if not self.helper_lemma_enabled():
+            result["error"] = "Helper lemmas are disabled"
+            return result
+        if len(self.helper_lemma_stack) >= self.MAX_HELPER_LEMMA_DEPTH:
+            result["depth_exceeded"] = True
+            result["error"] = (
+                "Maximum helper lemma nesting depth "
+                f"({self.MAX_HELPER_LEMMA_DEPTH}) reached"
+            )
+            return result
+        if self.recorder:
+            self.recorder.record_helper_lemma(commands.declaration)
+        if not await self._apply_and_record(commands.declaration, source=source):
+            result["error"] = self._last_error
+            return result
+        if not await self._apply_and_record(commands.open_scope, source=source):
+            error = self._last_error
+            if not await self.rollback(1, reason="Helper scope failed to open"):
+                raise ProverBackendError(
+                    "backend rejected helper scope and rollback failed"
+                )
+            result["error"] = error
+            return result
+        self._tactics_with_states[-1].update(
+            helper_scope="open", helper_commands=commands
+        )
+        self.helper_lemma_stack.append(commands)
+        cached = (
+            self.tactic_history.find_helper_lemma_proof(commands.declaration)
+            if self.tactic_history
+            else None
+        )
+        replayed = bool(cached) and await self._replay_helper_lemma_proof(
+            cached, source=source
+        )
+        result.update(
+            success=True,
+            replayed=replayed,
+            depth=len(self.helper_lemma_stack),
+            goals_after=self.goals(),
+            hypotheses_after=self.hypotheses(),
+        )
+        return result
+
+    async def close_helper_lemma_if_complete(
+        self, *, source: str = "agent", record: bool = True
+    ) -> Dict[str, Any] | None:
+        """Close the innermost helper scope when its native close command applies."""
+        if not self.helper_lemma_stack:
+            return None
+        commands = self.helper_lemma_stack[-1]
+        if not await self._apply_and_record(commands.close_scope, source=source):
+            self._last_error = ""
+            return None
+        self._tactics_with_states[-1].update(
+            helper_scope="close", helper_commands=commands
+        )
+        self.helper_lemma_stack.pop()
+        if record:
+            self._record_last_helper_lemma()
+        name, _ = parse_assert_statement(commands.declaration)
+        return {
+            "assert_statement": commands.declaration,
+            "name": name,
+            "recorded": record,
+            "goals_after": self.goals(),
+            "hypotheses_after": self.hypotheses(),
+        }
+
+    async def abandon_helper_lemma(self) -> Dict[str, Any]:
+        """Roll back the innermost helper scope, including its declaration."""
+        open_lemmas = self.helper_lemma_context()
+        if not open_lemmas:
+            return {
+                "success": False,
+                "message": "Not inside a helper lemma sub-proof.",
+            }
+        helper = open_lemmas[-1]
+        declaration_index = max(0, helper["brace_index"] - 1)
+        rollback_steps = len(self._tactics_with_states) - declaration_index
+        success = await self.rollback(
+            rollback_steps, reason="Abandon helper lemma sub-proof"
+        )
+        return {
+            "success": success,
+            "message": "" if success else self._last_error,
+            "rollback_distance": rollback_steps if success else 0,
+            "assert_statement": helper["assert_statement"],
+            "name": helper["name"],
+        }
+
+    async def apply_user_tactic(
+        self,
+        tactic: str,
+        *,
+        record_helper_lemma: bool = True,
+        allow_unsound: bool = False,
+    ) -> bool:
+        tactic = tactic.strip()
+        if (
+            self.backend.classify_command(tactic)
+            is CommandKind.UNSOUND_COMPLETION
+            and not allow_unsound
+        ):
+            self._last_error = "Incomplete proof commands are not allowed"
+            return False
+        accepted = await self._apply_and_record(tactic, source="user")
+        if not accepted:
+            return False
+        if self.helper_lemma_stack:
+            await self.close_helper_lemma_if_complete(
+                source="user", record=record_helper_lemma
+            )
+        if self.state.is_complete and not self.helper_lemma_stack:
             self.is_successful = True
-        return accepted
+        return True
 
     async def save_proof(
         self, destination: Path, *, overwrite: bool = False
@@ -647,14 +781,16 @@ class ProofController:
             "step_number": self.global_step_id,
         }
 
-    async def _replay_helper_lemma_proof(self, tactics: List[str]) -> bool:
+    async def _replay_helper_lemma_proof(
+        self, tactics: List[str], *, source: str = "agent"
+    ) -> bool:
         if not self.helper_lemma_stack:
             return False
         helper_commands = self.helper_lemma_stack[-1]
         if not tactics or tactics[-1] != helper_commands.close_scope:
             return False
         for tactic in tactics:
-            if not await self._apply_and_record(tactic, source="agent"):
+            if not await self._apply_and_record(tactic, source=source):
                 return False
         self._tactics_with_states[-1].update(
             helper_scope="close", helper_commands=helper_commands
@@ -663,18 +799,25 @@ class ProofController:
         return True
 
     def _record_last_helper_lemma(self) -> None:
-        brace_index = next(
-            (
-                index
-                for index in range(len(self._tactics_with_states) - 1, -1, -1)
-                if self._tactics_with_states[index].get("helper_scope") == "open"
-            ),
-            None,
-        )
-        if brace_index is None or brace_index == 0:
+        """Record the helper scope closed by the most recent command."""
+        if not self._tactics_with_states:
             return
-        assertion = self._tactics_with_states[brace_index - 1]
-        proof = self._tactics_with_states[brace_index + 1 :]
+        close_index = len(self._tactics_with_states) - 1
+        nested = 0
+        open_index: int | None = None
+        for index in range(close_index - 1, -1, -1):
+            scope = self._tactics_with_states[index].get("helper_scope")
+            if scope == "close":
+                nested += 1
+            elif scope == "open":
+                if nested == 0:
+                    open_index = index
+                    break
+                nested -= 1
+        if open_index is None or open_index == 0:
+            return
+        assertion = self._tactics_with_states[open_index - 1]
+        proof = self._tactics_with_states[open_index + 1 : close_index + 1]
         self._record_successful_helper_lemma(assertion, proof)
 
     def _record_successful_helper_lemma(
