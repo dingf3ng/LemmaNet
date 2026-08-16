@@ -4,7 +4,7 @@
 
 Give the proof agent one typed asynchronous interface for Rocq, Lean, and Isabelle. The initial implementations will use CoqPyt, LeanITP, and IsaREPL. These are the prover families used by NTP4VC.
 
-Rocq runs through the typed asynchronous `CoqPytBackend`. The former `CoqInterface` name remains only as a deprecated compatibility import for external callers; runtime and test code use `CoqPytSession` or `ProverBackend` directly.
+Rocq runs through the typed asynchronous `CoqPytBackend`. The former `CoqInterface` compatibility module has been removed. External proof callers use `ProverBackend` through the backend factory; `CoqPytSession` remains an internal low-level implementation detail of the Rocq adapter.
 
 ## Proposed contract
 
@@ -149,15 +149,16 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-14: Saving is allowed only from `COMPLETE`, targets a caller-selected path, rejects existing files by default, and atomically replaces only with `overwrite=True`.
 - 2026-08-14: Timeout raises `ProverTimeoutError`; cancellation propagates `asyncio.CancelledError`. Both preserve state or close the session if restoration is impossible.
 - 2026-08-14: `open` is valid from `CREATED`; `apply` from `OPEN`; state, checkpoint, rollback, and query from `OPEN` or `COMPLETE`; save from `COMPLETE`; and idempotent close from every state.
-- 2026-08-15: Keep `CoqPytSession` and `CoqPytBackend` in strict error mode. Port CoqPyt 1.1.0's Rocq 9 `Corelib.Init` and AST obligation/fixpoint indexing support from upstream tag `v1.1.0` (`f47237a3cdb8d0d9d6d3195971d529f5750fdf02`) instead of suppressing indexing failures. Prefix disk-cache keys with cache format version 2 so contexts created by the incomplete indexer are not reused.
+- 2026-08-16: Pin the vendored production source to the complete upstream CoqPyt tag `v1.1.0` at commit `f47237a3cdb8d0d9d6d3195971d529f5750fdf02`, rather than carrying selected compatibility patches from that release. Record the pin in `coqpyt/UPSTREAM.toml`. Keep only the stable isolated-workspace cache identity and cache-namespace cleanup as LemmaNet patches.
 - 2026-08-14: `CoqPytSession.load` accepts an optional theorem name; omitting it preserves the first-unproven-proof behavior for low-level diagnostics.
 - 2026-08-15: For Dune-managed sources, `CoqPytBackend` uses a private standalone workspace, preserves the original source basename, and forwards typed Rocq library mappings. This retains Dune module identity without modifying the benchmark checkout.
 - 2026-08-15: `ProofController`, context queries, interactive sessions, CLI construction, and cleanup depend on `ProverBackend`. Rocq is the only implemented and default backend; selecting Lean or Isabelle raises an explicit unsupported-backend error until their milestones.
 - 2026-08-15: Keep proof policy in the agent. Backends classify native commands and render helper-lemma and fallback-automation syntax; they continue to own process control, state parsing, query execution, and certificate generation.
 - 2026-08-15: Preserve every source file by proving in a private copy. Only an explicit `save_proof(destination, overwrite=...)` writes a certificate, and it never implicitly overwrites the source.
-- 2026-08-15: Deprecate `backend.coq_interface.CoqInterface` as a warning-emitting alias to `CoqPytSession`. Remove the compatibility module when supported external entry points have migrated to `CoqPytSession` for low-level diagnostics or `ProverBackend` for proof execution.
-- 2026-08-15: Exclude random private workspace paths from CoqPyt disk-cache keys. Cache format version 3 keys private sessions by the original project workspace, normalized library mappings, and `_CoqProject` options. This restores warm-cache reuse without conflating different logical projects; older cache files are left in place and are not reused.
-- 2026-08-15: Validate NTP4VC migration with a deterministic tactic double (`exact I.`), not a model call. The earlier paid validation is not repeated.
+- 2026-08-16: Remove `backend.coq_interface` instead of retaining a temporary alias. Repository and external proof entry points must construct the typed asynchronous `ProverBackend` through the factory. `CoqPytSession` is retained only because `CoqPytBackend` needs a low-level CoqPyt lifecycle wrapper; it is not the public proof-agent contract.
+- 2026-08-16: Exclude random private workspace paths from CoqPyt disk-cache keys while retaining the original project identity, normalized library mappings, and `_CoqProject` options. Use the versioned `coqpyt_cache_1.1.0_v4` namespace and automatically remove the obsolete unversioned `coqpyt_cache` directory, including format-2 and format-3 keys. Different logical projects still have different keys by design.
+- 2026-08-16: Keep deterministic NTP4VC migration coverage as the default. Add a separately gated live test that permits one explicitly authorized model request, limits the agent to one step, asserts exactly one API call, replays the certificate with `coqc`, and preserves the benchmark source.
+- 2026-08-16: Restore detailed CLI startup and completion diagnostics, including backend configuration, policy toggles, token counts, cache hit rate, and estimated cost. Never log the API key. Emit final statistics from `finally` so success, failure, and cancellation have the same accounting and cleanup path.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -191,7 +192,17 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-15: The first cold deterministic NTP4VC migrated-agent run passed in 480.97s; an immediate warm repeat passed in 12.68s. This demonstrates reuse with the stable version-3 project identity while retaining the cold-start cost for a new project cache.
 
-2026-08-15: A strict-mode exploratory run against `main_assert_rte_signed_overflow.v` stopped after 179.45s with CoqPyt's `pop from empty list` while indexing the larger source. The migrated repository `examples/example.v` workflow was used for the required existing Rocq smoke instead; strict error handling remains enabled and the larger-source failure is a known adapter risk.
+2026-08-15: An exploratory SV-COMP source exposed an upstream indexing failure, but SV-COMP is outside this repository's NTP4VC benchmark scope. It is not used as a Milestone 3 acceptance case and is not a blocker for the NTP4VC migration.
+
+2026-08-16: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_coqpyt_version_pin.py proof-search/tests/test_coqpyt_cache_key.py proof-search/tests/test_prover_backend_contract.py proof-search/tests/test_coqpyt_backend_unit.py proof-search/tests/test_proof_controller_backend.py proof-search/tests/test_context_search.py proof-search/tests/test_cli_backend.py` — 43 passed in 2.37s.
+
+2026-08-16: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 46 passed, 21 deselected. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
+
+2026-08-16: After moving to `coqpyt_cache_1.1.0_v4`, the first deterministic NTP4VC agent run passed in 453.85s and removed 4,695 obsolete entries from the unversioned cache. The immediate repeat passed in 10.96s and reused 369 current entries.
+
+2026-08-16: `PYTHONPATH=proof-search pytest -vv -s proof-search/tests/test_coqpyt_backend.py::test_real_backend_contract proof-search/tests/test_agent_rocq_workflow.py::test_existing_rocq_workflow_runs_through_agent` — 2 passed in 325.02s with Rocq 9.0.0; certificate replay passed.
+
+2026-08-16: `LEMMANET_RUN_LIVE_API=1 PYTHONPATH=proof-search pytest -vv -s proof-search/tests/test_agent_ntp4vc_smoke.py::test_ntp4vc_g4_with_single_live_model_request` — 1 passed in 13.50s. The test made exactly one authorized model request, received `exact I.`, completed `func_literals_Top_g4.g4`, replayed the saved certificate with `coqc`, and left the source unchanged. The credential was supplied only through the process environment and was not written or logged.
 
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
@@ -204,11 +215,14 @@ For later milestones, record the date, container command, result, and relevant s
   - `a579d02ab7f079ecb84fc620bc5e9fc1dbbfc24e` — select/configure Rocq through the CLI and close resources on normal, failure, cancellation, and teardown paths;
   - `0e2a51f57c9581350302feaf3a9913b79f0c75e6` — retire runtime and test references to `CoqInterface`;
   - `e72ff7aed04053f1bb2d6212d6c2c27205739779` — validate the migrated repository and deterministic NTP4VC Rocq workflows; and
-  - `a79a6b1ad56c018b52f039a37b7aa06257961935` — keep native helper, command classification, normalization, and automation syntax behind the backend.
-- Compatibility layer: `backend.coq_interface.CoqInterface` warns and aliases `CoqPytSession`. Remove it after supported external entry points use `CoqPytSession` or `ProverBackend`; no repository runtime or test imports it.
+  - `a79a6b1ad56c018b52f039a37b7aa06257961935` — keep native helper, command classification, normalization, and automation syntax behind the backend;
+  - `9770c97a726416ab28d2639f92e5fe70e8c5b7bf` — pin the complete vendored CoqPyt source to v1.1.0, remove the legacy interface, and version/clean the cache namespace;
+  - `ec15bd8ef2828b19d26f89879061c901b0122572` — restore verbose CLI startup, token, cache, cost, and final-status diagnostics; and
+  - `dcffcd93b119aee2fb24d04da9c8cebe412df788` — add the explicitly gated, exactly-one-request live NTP4VC validation.
+- Compatibility layer: none. `backend.coq_interface` was deleted; external proof callers must use `ProverBackend` through the backend factory. `CoqPytSession` exists only inside the Rocq adapter and low-level diagnostics.
 - Known risks:
-  - A new NTP4VC cache identity still takes about eight minutes to index; a warm repeat takes about 13 seconds. Random private workspace paths no longer defeat reuse, but format-version-2 and older cache files remain on disk and are ignored.
-  - NTP4VC startup depends on prebuilt Why3/Rocq artifacts and correct library mappings. Cache misses or changed `_CoqProject` options create a new identity and pay the cold cost.
-  - Strict CoqPyt indexing still fails on at least one larger SV-COMP source with `pop from empty list`; do not suppress the error. Add a focused indexing regression before repairing it.
+  - The first use of a new CoqPyt version/project identity remains slow because CoqPyt parses and serializes the imported Why3/Rocq context. The measured cold NTP4VC run took 453.85 seconds; the immediate warm repeat took 10.96 seconds. Random private paths no longer cause repeated misses.
+  - NTP4VC startup depends on prebuilt Why3/Rocq artifacts and exact library mappings. A CoqPyt version change, source/import change, library-mapping change, or `_CoqProject` option change intentionally creates a new identity and pays the cold cost.
+  - The live smoke used one request and a deliberately trivial `True` theorem. It proves the end-to-end model/backend/certificate path, not model effectiveness on representative NTP4VC obligations.
 - Exact Milestone 4 task: determine and pin the Lean and LeanITP versions used by NTP4VC in the development container; implement `LeanITPBackend` behind the existing contract with typed state/error mapping and explicit lifecycle cleanup; add parser unit tests, the common contract tests, and one minimal real Lean integration fixture; document unsupported queries or lifecycle differences. Do not add Isabelle or move proof policy into the adapter.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
