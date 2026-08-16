@@ -172,6 +172,12 @@ def test_cancellation_releases_backend(tmp_path, monkeypatch):
 
     monkeypatch.setattr(main, "initialize_components", initialize)
     monkeypatch.setattr(main, "print_initial_state", lambda *_args: None)
+    summary_calls = []
+    monkeypatch.setattr(
+        main,
+        "log_token_statistics",
+        lambda components, _logger: summary_calls.append(components),
+    )
 
     async def scenario():
         task = asyncio.create_task(
@@ -184,3 +190,69 @@ def test_cancellation_releases_backend(tmp_path, monkeypatch):
 
     run(scenario())
     assert backend.lifecycle is LifecycleState.CLOSED
+    assert summary_calls
+
+
+class RecordingLogger:
+    def __init__(self):
+        self.records = []
+
+    def info(self, message, *args):
+        self.records.append(message % args if args else message)
+
+    def warning(self, message, *args):
+        self.records.append(message % args if args else message)
+
+
+class StatisticsDouble:
+    def get_token_statistics(self):
+        return {
+            "api_calls": 2,
+            "total_prompt_tokens": 120,
+            "total_completion_tokens": 30,
+            "total_cached_tokens": 40,
+            "total_cache_creation_tokens": 10,
+            "total_tokens": 150,
+            "total_cost_usd": 0.125,
+        }
+
+
+def test_cli_logs_verbose_startup_without_credentials(tmp_path):
+    source = source_file(tmp_path)
+    args = make_args(source)
+    config = ProofAgentConfig.default()
+    config.llm.api_key = "must-not-be-logged"
+    config.coq.library_paths = [
+        {"path": str(tmp_path / "library"), "name": "Demo"}
+    ]
+    logger = RecordingLogger()
+
+    main.log_startup_configuration(
+        args, config, tmp_path / "output", logger
+    )
+
+    output = "\n".join(logger.records)
+    assert "Proof Agent Starting" in output
+    assert "Backend: rocq" in output
+    assert f"Full path: {source}" in output
+    assert "Model: openai/gpt-4.1" in output
+    assert "Demo" in output
+    assert "must-not-be-logged" not in output
+
+
+def test_cli_logs_detailed_token_and_cost_summary():
+    logger = RecordingLogger()
+
+    main.log_token_statistics(
+        {"chat_session": StatisticsDouble()}, logger
+    )
+
+    output = "\n".join(logger.records)
+    assert "API calls: 2" in output
+    assert "Prompt tokens: 120" in output
+    assert "Completion tokens: 30" in output
+    assert "Cached tokens: 40" in output
+    assert "Cache-write tokens: 10" in output
+    assert "Total tokens: 150" in output
+    assert "Estimated cost (USD): $0.1250" in output
+    assert "Cache hit rate: 33.3%" in output

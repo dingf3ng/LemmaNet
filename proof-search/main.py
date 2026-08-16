@@ -196,6 +196,80 @@ async def initialize_components(
         raise
 
 
+def log_startup_configuration(
+    args: argparse.Namespace,
+    config: ProofAgentConfig,
+    output_directory: Path,
+    logger,
+) -> None:
+    """Log the effective run configuration without exposing credentials."""
+    source = Path(args.proof_file).resolve()
+    backend_name = args.backend or config.backend.name
+    logger.info("=== Proof Agent Starting ===")
+    logger.info("Backend: %s", backend_name)
+    logger.info("Model: %s", config.llm.model)
+    logger.info("Temperature: %s", config.llm.temperature)
+    logger.info("LLM response caching: %s", config.llm.enable_caching)
+    logger.info("Proof file: %s", source.name)
+    logger.info("Full path: %s", source)
+    logger.info("Target theorem: %s", args.theorem or "auto-detect")
+    logger.info("Maximum proof steps: %s", config.coq.max_steps)
+    logger.info("Context search: %s", config.enable_context_search)
+    logger.info("Helper lemmas: %s", config.enable_helper_lemma)
+    logger.info("Rollback: %s", config.enable_rollback)
+    logger.info("Interactive mode: %s", config.interactive.enabled)
+    logger.info("Output directory: %s", output_directory)
+    if config.coq.library_paths:
+        logger.info("Configured prover libraries:")
+        for mapping in config.coq.library_paths:
+            logger.info("  %s: %s", mapping["name"], mapping["path"])
+    if config.coq.coqproject_extra_options:
+        logger.info("Additional _CoqProject options:")
+        for option in config.coq.coqproject_extra_options:
+            logger.info("  %s", option)
+
+
+def log_token_statistics(components: Dict[str, Any], logger) -> None:
+    """Log cumulative live-model token use and estimated cost."""
+    chat_session = components.get("chat_session")
+    if chat_session is None:
+        context_manager = components.get("context_manager")
+        chat_session = getattr(context_manager, "chat_session", None)
+    if chat_session is None or not hasattr(chat_session, "get_token_statistics"):
+        return
+    try:
+        statistics = chat_session.get_token_statistics()
+        prompt_tokens = int(statistics.get("total_prompt_tokens", 0))
+        completion_tokens = int(statistics.get("total_completion_tokens", 0))
+        cached_tokens = int(statistics.get("total_cached_tokens", 0))
+        cache_creation_tokens = int(
+            statistics.get("total_cache_creation_tokens", 0)
+        )
+        total_tokens = int(
+            statistics.get(
+                "total_tokens", prompt_tokens + completion_tokens
+            )
+        )
+        logger.info("=== Token Usage Statistics ===")
+        logger.info("API calls: %s", statistics.get("api_calls", 0))
+        logger.info("Prompt tokens: %s", f"{prompt_tokens:,}")
+        logger.info("Completion tokens: %s", f"{completion_tokens:,}")
+        logger.info("Cached tokens: %s", f"{cached_tokens:,}")
+        logger.info("Cache-write tokens: %s", f"{cache_creation_tokens:,}")
+        logger.info("Total tokens: %s", f"{total_tokens:,}")
+        logger.info(
+            "Estimated cost (USD): $%.4f",
+            float(statistics.get("total_cost_usd", 0.0)),
+        )
+        if prompt_tokens:
+            logger.info(
+                "Cache hit rate: %.1f%%",
+                cached_tokens / prompt_tokens * 100,
+            )
+    except Exception as error:
+        logger.warning("Could not retrieve token statistics: %s", error)
+
+
 def print_initial_state(components: Dict[str, Any], logger) -> None:
     state = components["controller"].state
     logger.info("Initial goals:\n%s", render_goals(state) or "(complete)")
@@ -253,6 +327,8 @@ async def run_cli(
     global_logger(config.log_level, config.log_file, True)
     logger = setup_logger("Main")
     components: Dict[str, Any] = {}
+    exit_code = 1
+    log_startup_configuration(args, config, output_directory, logger)
     try:
         components = await initialize_components(args, config, logger)
         print_initial_state(components, logger)
@@ -268,7 +344,12 @@ async def run_cli(
                 args.save_proof, overwrite=args.overwrite
             )
             logger.info("Saved proof certificate to %s", certificate.destination)
-        return 0 if result else 1
+        exit_code = 0 if result else 1
+        if result:
+            logger.info("Proof completed successfully")
+        else:
+            logger.warning("Proof incomplete")
+        return exit_code
     except asyncio.CancelledError:
         logger.warning("Proof run cancelled")
         raise
@@ -276,6 +357,10 @@ async def run_cli(
         logger.exception("Proof run failed: %s", error)
         return 1
     finally:
+        log_token_statistics(components, logger)
+        logger.info("Proof file processed: %s", source)
+        logger.info("Exit code: %s", exit_code)
+        logger.info("=== Proof Agent Finished ===")
         await cleanup_components(components, logger)
 
 
