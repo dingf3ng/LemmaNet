@@ -3,6 +3,21 @@
 from coqpyt.coq.proof_file import _AuxFile
 
 
+def test_cache_directory_is_versioned_and_legacy_cache_is_removed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    legacy = tmp_path / ".cache" / "coqpyt_cache"
+    legacy.mkdir(parents=True)
+    (legacy / "obsolete-key").write_bytes(b"obsolete")
+
+    current = _AuxFile.get_coqpyt_disk_cache_loc()
+
+    assert current is not None
+    assert "1.1.0" in current
+    assert not legacy.exists()
+
+
 def test_cache_key_uses_stable_identity_not_private_workspace(
     tmp_path, monkeypatch
 ):

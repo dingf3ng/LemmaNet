@@ -16,18 +16,22 @@ from coqpyt.lsp.structs import (
     ResponseError,
     ErrorCodes,
 )
-from coqpyt.lsp.structs import Result, Query, Range, GoalAnswer, Position
-from coqpyt.lsp.client import CoqLspClient
+from coqpyt.coq.lsp.structs import Result, Query, Range, GoalAnswer, Position
+from coqpyt.coq.lsp.client import CoqLspClient
 from coqpyt.coq.structs import TermType, Step, Term, ProofStep, ProofTerm
 from coqpyt.coq.exceptions import *
 from coqpyt.coq.changes import *
+from coqpyt import __upstream_version__
 from coqpyt.coq.context import FileContext
 from coqpyt.coq.base_file import CoqFile
 
 
 class _AuxFile(object):
-    CACHE_NAME = "coqpyt_cache"
-    CACHE_FORMAT_VERSION = 3
+    CACHE_FORMAT_VERSION = 4
+    CACHE_NAME = (
+        f"coqpyt_cache_{__upstream_version__}_v{CACHE_FORMAT_VERSION}"
+    )
+    LEGACY_CACHE_NAMES = ("coqpyt_cache",)
 
     def __init__(
         self,
@@ -201,7 +205,12 @@ class _AuxFile(object):
             home_dir = os.environ["USERPROFILE"]
         else:
             return None
-        cache_loc = os.path.join(home_dir, ".cache", cls.CACHE_NAME)
+        cache_root = os.path.join(home_dir, ".cache")
+        cache_loc = os.path.join(cache_root, cls.CACHE_NAME)
+        for legacy_name in cls.LEGACY_CACHE_NAMES:
+            legacy = os.path.join(cache_root, legacy_name)
+            if legacy != cache_loc and os.path.exists(legacy):
+                shutil.rmtree(legacy, ignore_errors=True)
         return cache_loc
 
     @classmethod
@@ -237,8 +246,7 @@ class _AuxFile(object):
     ) -> Dict[str, Term]:
         with open(library_file, "r") as f:
             contents_to_hash = (
-                str(cls.CACHE_FORMAT_VERSION)
-                + library_name
+                library_name
                 + library_file
                 + str(cache_workspace if cache_workspace is not None else workspace)
                 + f.read()
@@ -360,7 +368,7 @@ class ProofFile(CoqFile):
             use_disk_cache (bool, optional): If True, the terms from each loaded library are stored
                 in a cache on disk. Then, when creating or manipulating future proof files, terms are
                 loaded from the cache if their corresponing library (file) has the same text.
-                The cache also includes a caller-provided stable project identity. If the Coq version changes,
+                Note that caching only depends on the text of the file, so if the Coq version changes,
                 or the version of coqpyt changes, the cache should be deleted.
         """
         if not os.path.isabs(file_path):

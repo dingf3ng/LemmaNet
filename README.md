@@ -68,6 +68,11 @@ scripts/                           # Directory of scripts
 pip install -r requirement.txt
 ```
 
+CoqPyt is vendored under `proof-search/coqpyt` and pinned to upstream
+`v1.1.0` commit `f47237a3cdb8d0d9d6d3195971d529f5750fdf02`. See
+`proof-search/coqpyt/UPSTREAM.toml` for the pin and the small local patch list.
+Do not install a second CoqPyt package into the environment.
+
 2. Install dependencies in opam
 
 ```bash
@@ -95,7 +100,8 @@ cd benchmarks/AutoRocq-bench/libautorocq; make
 2. To prove [`examples/example.v`](proof-search/examples/example.v) with a minimal [config](proof-search/configs/minimal.json), go to `proof-search` directory and run:
 
 ```bash
-python3 -m main examples/example.v --config ./configs/minimal.json
+python3 -m main examples/example.v --config ./configs/minimal.json \
+  --save-proof ./examples/example.proved.v
 ```
 
 If LemmaNet runs successfully, you will be able to see in the terminal

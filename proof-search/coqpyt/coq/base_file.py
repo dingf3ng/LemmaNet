@@ -14,8 +14,8 @@ from coqpyt.lsp.structs import (
     ErrorCodes,
     Diagnostic,
 )
-from coqpyt.lsp.structs import Position, RangedSpan, Range
-from coqpyt.lsp.client import CoqLspClient
+from coqpyt.coq.lsp.structs import Position, RangedSpan, Range
+from coqpyt.coq.lsp.client import CoqLspClient
 from coqpyt.coq.exceptions import *
 from coqpyt.coq.changes import *
 from coqpyt.coq.structs import Step
