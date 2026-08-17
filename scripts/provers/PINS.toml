@@ -16,3 +16,28 @@ mathlib = "308445d7985027f538e281e18df29ca16ede2ba3"  # from data/why3/lake-mani
 repository = "https://github.com/leanprover-community/repl"
 branch = "bump_to_v4.21.0"
 commit = "b4967b310e5f776a73e992f936224f9e4028f0d7"
+
+[isabelle]
+version = "Isabelle2025-2"
+afp = "/opt/afp"
+# The NTP4Verif session, which NTP4VC's Isabelle obligations import, is
+# supplied by the external /workspace/NTP4VC checkout as an Isabelle component.
+
+# The IsaREPL server is assembled from four Isabelle components by the same
+# author. The Python client must be installed from the pinned Isa-REPL checkout:
+# PyPI's IsaREPL 0.14.1 is an older synchronous client that does not match this
+# server's protocol.
+[isabelle.repl]
+repository = "https://github.com/xqyww123/Isa-REPL"
+branch = "Isabelle2025-2"
+commit = "51517e85fe84d3360f812072c4c16dcdbb7abea3"
+# Under-declared runtime dependencies of the client packages.
+extra_python = ["msgpack", "watchdog", "lmdb", "platformdirs", "xxhash"]
+
+[isabelle.repl.components]
+# main, not Isabelle2025-2: only main writes the golden-ratio hash constants
+# through Word.fromLarge, which is required on Isabelle's default 31-bit-word
+# Poly/ML platform.
+Performant_Isabelle_ML = "91e90a002d6d33258bd5db81805b084d69485b49"
+Isabelle_RPC = "db6421ee32ae75423f9455bcf8d017d16a8a871f"
+auto_sledgehammer = "c9e2d04271771ba3fb096ded2e34f960815dd2ae"
