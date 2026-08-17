@@ -127,7 +127,22 @@ Stop when the contract suite and minimal Lean proof pass in a fresh container. U
 
 ### 5. Add Isabelle
 
-Status: not started.
+Status: blocked on prover infrastructure. Setup tooling is in place; no backend code has been written.
+
+The blocker is upstream, not in this repository. IsaREPL hard-depends on an Isabelle patched to export `Thy_Info.register_thy`; the author states this in `isabelle-packaging-ci/PACKAGING_DESIGN.md` ("`register_thy` is a hard dependency of Isa-REPL"). Stock `Isabelle2025-2`, which is what this container has, does not export it, so upstream's `repl_server.sh` fails at startup with `Value or constructor (register_thy) has not been declared in structure Thy_Info`.
+
+What is verified working:
+
+- `IsaREPL` client from the pinned `Isa-REPL` checkout imports and exposes the asynchronous API the backend needs: `eval`, `context`, `record_state`, `rollback`, `fact`, `hammer`, `load_theory`, `set_thy_qualifier`, `close`.
+- All four Isabelle components are registered, and `isabelle build -b Isa_REPL` succeeds.
+- `scripts/provers/isa_repl_server.sh` binds the socket and the server reports that it is listening.
+
+What is not resolved:
+
+- The server does not stay up. With the registration-free bootstrap, `Isabelle_Thread.join` returns immediately, the bootstrap reaches its terminating `error "IGNORE THIS ERROR"`, and the process exits a few seconds after the port opens. Whether this is a consequence of dropping `register_thy` or of running under `isabelle build` rather than a patched distribution is not established.
+- Container memory is a second, independent constraint. About 3 GB of the 7.8 GB is available; the rest is the VS Code server. The stock 4 GB JVM heap gets the server OOM-killed at startup, and a server on the `NTP4Verif` base session — the one NTP4VC obligations need — was OOM-killed even before reaching the `register_thy` error.
+
+Next step is to decide between obtaining a patched Isabelle (the author publishes one built from `my_better_isabelle_prover`, which requires an `Admin/build_release` run and far more memory than this container has) and establishing why the accept thread does not survive without registration. Do not write `IsaREPLBackend` before a server can be kept alive and probed: its state, error, and rollback mapping cannot be verified against the documented client API alone.
 
 - Pin and document the Isabelle and IsaREPL versions used by NTP4VC.
 - Implement `IsaREPLBackend` and its protocol parser.
@@ -176,6 +191,9 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-17: The Lean backend rejects any command that leaves a `sorry`. The REPL reports a sorried state as having no open goals, so without this guard `ProofState.is_complete` would report an unsound proof as proved.
 - 2026-08-17: Lean context queries accept both environment commands and tactic-level searches. Tactic queries run against the current proof state and their resulting state is discarded, which is safe only because Lean proof states are immutable.
 - 2026-08-17: A Lean REPL request that times out leaves an unread answer in the stream. `LeanReplSession` marks itself desynchronized and the backend closes it, rather than returning a stale answer to a later caller.
+- 2026-08-17: Install the IsaREPL Python client from the pinned `Isa-REPL` checkout rather than from PyPI. PyPI's `IsaREPL` 0.14.1 is an older synchronous client that carries the same version number as the asynchronous client on the `Isabelle2025-2` branch and does not match that server. Affected files: `scripts/provers/setup_isa_repl.sh`.
+- 2026-08-17: Pin `Performant_Isabelle_ML` to `main` (`91e90a0`) rather than to its `Isabelle2025-2` branch. Only `main` writes the golden-ratio hash constants through `Word.fromLarge`; the branch version raises `Overflow` on Isabelle's default 31-bit-word Poly/ML platform. Switching Isabelle to the 64-bit platform is the alternative and was rejected because it invalidates the prebuilt `HOL-Library` and `NTP4Verif` heaps and does not fit this container's memory.
+- 2026-08-17: Do not write `IsaREPLBackend` until an IsaREPL server can be kept alive and probed. The client API is documented, but the state, error, and rollback mapping the contract needs cannot be verified from documentation alone, and an unverified adapter would claim support the repository does not have.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -272,6 +290,7 @@ For later milestones, record the date, container command, result, and relevant s
   - Only 2 of the 71 generated `Why3` Lean modules and 2 VC modules are built in the current container, so most NTP4VC Lean obligations cannot be opened until `lake build` is run for them. The integration fixture avoids this by importing only `Mathlib.Tactic`.
   - Elaborating imports dominates `open`: `import Mathlib.Tactic` took about 12 seconds and `import Why3.Base` about 90 seconds. This cost is paid once per session, not per tactic.
   - Helper scopes and the default `aesop` automation require Mathlib. A Lean project without Mathlib can prove goals but cannot open helper scopes.
-- Exact Milestone 5 task: pin and document the Isabelle and IsaREPL versions used by NTP4VC; implement `IsaREPLBackend` and its protocol parser; add parser unit tests, contract tests, and a minimal Isabelle integration fixture; verify process cleanup and recovery after malformed or rejected commands.
-- Milestone 5 setup status: `IsaREPL==0.14.1` is installed and the four Isabelle components (`Performant_Isabelle_ML`, `Isabelle_RPC`, `auto_sledgehammer`, `Isa-REPL`, all on their `Isabelle2025-2` branches) are cloned under `~/.lemmanet/provers` and registered. Building `Isa_REPL` currently fails: `Performant_Isabelle_ML/library/hash_table.ML` uses 32-bit word constants that overflow on Isabelle's default `x86_64_32` Poly/ML platform. Setting `ML_PLATFORM` in the process environment has no effect; it has to be set in `$ISABELLE_HOME_USER/etc/settings`, which invalidates the existing `HOL-Library` and `NTP4Verif` heaps and requires rebuilding them.
+- Exact Milestone 5 task: unblock the IsaREPL server first, then implement `IsaREPLBackend` and its protocol parser, parser unit tests, contract tests, and a minimal Isabelle integration fixture, and verify process cleanup and recovery after malformed or rejected commands.
+- Milestone 5 setup status: see the Milestone 5 section above. `scripts/provers/setup_isa_repl.sh` reproduces everything that works; the remaining blocker is the patched Isabelle that IsaREPL requires.
+- Environment changed outside the repository during Milestone 5 work: the four IsaREPL components are registered in `~/.isabelle/Isabelle2025-2/etc/components`; `Isa_REPL`, `Auto_Sledgehammer`, and `Performant_Isabelle_ML` heaps were built; the client packages plus `watchdog`, `lmdb`, `platformdirs`, and `xxhash` were installed into `/opt/venv`; and `~/.isabelle/Isabelle2025-2/etc/settings` was created to cap the JVM and Poly/ML heaps. Deleting that settings file restores Isabelle's stock memory behaviour, at the cost of the server being OOM-killed here.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
