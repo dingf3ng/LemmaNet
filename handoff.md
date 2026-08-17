@@ -2,7 +2,7 @@
 
 ## Goal
 
-Give the proof agent one typed asynchronous interface for Rocq, Lean, and Isabelle. The initial implementations will use CoqPyt, LeanITP, and IsaREPL. These are the prover families used by NTP4VC.
+Give the proof agent one typed asynchronous interface for Rocq, Lean, and Isabelle. These are the prover families used by NTP4VC. The implementations use CoqPyt, the leanprover-community REPL, and Isabelle-MCP's PIDE component. The plan originally named LeanITP and IsaREPL; the dated decisions below record why neither was used.
 
 Rocq runs through the typed asynchronous `CoqPytBackend`. The former `CoqInterface` compatibility module has been removed. External proof callers use `ProverBackend` through the backend factory; `CoqPytSession` remains an internal low-level implementation detail of the Rocq adapter.
 
@@ -127,32 +127,23 @@ Stop when the contract suite and minimal Lean proof pass in a fresh container. U
 
 ### 5. Add Isabelle
 
-Status: blocked on prover infrastructure. Setup tooling is in place; no backend code has been written.
+Status: complete.
 
-The blocker is upstream, not in this repository. IsaREPL hard-depends on an Isabelle patched to export `Thy_Info.register_thy`; the author states this in `isabelle-packaging-ci/PACKAGING_DESIGN.md` ("`register_thy` is a hard dependency of Isa-REPL"). Stock `Isabelle2025-2`, which is what this container has, does not export it, so upstream's `repl_server.sh` fails at startup with `Value or constructor (register_thy) has not been declared in structure Thy_Info`.
-
-What is verified working:
-
-- `IsaREPL` client from the pinned `Isa-REPL` checkout imports and exposes the asynchronous API the backend needs: `eval`, `context`, `record_state`, `rollback`, `fact`, `hammer`, `load_theory`, `set_thy_qualifier`, `close`.
-- All four Isabelle components are registered, and `isabelle build -b Isa_REPL` succeeds.
-- `scripts/provers/isa_repl_server.sh` binds the socket and the server reports that it is listening.
-
-What is not resolved:
-
-- The server accepts no clients. Replacing upstream's `Isabelle_Thread.join` with a blocking loop keeps the process and the listening socket alive indefinitely, so the earlier "server exits after a few seconds" symptom is resolved and was only a bootstrap artefact. The accept thread forked inside `REPL_Server.startup` still never services a connection: the kernel completes the TCP handshake from the listen backlog, and the client then blocks forever in `Client.__aenter__` before the version exchange. Removing `REPL.disable_output ()` does not change this. The client and server agree on protocol version `0.14.1`, so this is not a handshake mismatch.
-- The likely cause is the same missing patch. `isabelle-packaging-ci/PACKAGING_DESIGN.md` states that the patch modifies Pure/ML and Scala, not only that it adds `register_thy`, so stock Isabelle is not expected to run this server's threading and socket code at all.
-- Container memory is a second, independent constraint. About 3 GB of the 7.8 GB is available; the rest is the VS Code server. The stock 4 GB JVM heap gets the server OOM-killed at startup, and a server on the `NTP4Verif` base session — the one NTP4VC obligations need — was OOM-killed even before reaching the `register_thy` error.
-
-Next step is to obtain a patched Isabelle rather than to keep working around the stock one. The author builds one from `my_better_isabelle_prover` through `Admin/build_release` and publishes it to a conda channel; asking the NTP4VC authors for their prepared image is the cheaper route, since NTP4VC and this repository come from the same group. Note that the memory constraint is independent and survives that fix: a server on the `NTP4Verif` base session was OOM-killed here regardless of patching.
-
-Do not write `IsaREPLBackend` before a server can be kept alive and probed: its state, error, and rollback mapping cannot be verified against the documented client API alone.
-
-- Pin and document the Isabelle and IsaREPL versions used by NTP4VC.
-- Implement `IsaREPLBackend` and its protocol parser.
+- Pin and document the Isabelle and interaction-layer versions used by NTP4VC.
+- Implement `IsabelleBackend` and its theory-text layer.
 - Add parser unit tests, contract tests, and a minimal Isabelle integration fixture.
 - Verify process cleanup and recovery after malformed or rejected commands.
 
 Stop when the contract suite and minimal Isabelle proof pass in a fresh container. Update setup and test records, then commit. Suggested commit: `feat: add IsaREPL prover backend`.
+
+#### Isabelle lifecycle differences from Rocq and Lean
+
+- Isabelle is document-oriented, so the adapter follows the Rocq one: it proves in a private copy, applies a command by appending it and re-evaluating, and rolls back by re-evaluating a shorter proof. Rollback is replay-based, not an exact restore as in Lean.
+- A theory's name must match its file name. The working copy is renamed to its temporary name, and a saved certificate is renamed to its destination; saving under the original file name therefore reproduces the original header.
+- `sorry` is a terminal proof command and Isabelle prints no proof state for it, so the initial goal is read from the end of the theorem's statement rather than from the placeholder.
+- An unfinished proof also makes the theory's closing `end` fail. Only errors overlapping the commands just evaluated reject a command; errors past them are an artefact of the proof still being open.
+- A session belongs to the event loop that opened it, because the client's subprocess transport, reader task, and locks are created there. The CLI already runs everything under one `asyncio.run`; a session cannot be opened in one loop and used in another.
+- `isabelle_mcp` keeps one evaluation state per process, so only one backend may be live at a time in a process.
 
 ### 6. Validate NTP4VC
 
@@ -196,7 +187,9 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-17: A Lean REPL request that times out leaves an unread answer in the stream. `LeanReplSession` marks itself desynchronized and the backend closes it, rather than returning a stale answer to a later caller.
 - 2026-08-17: Install the IsaREPL Python client from the pinned `Isa-REPL` checkout rather than from PyPI. PyPI's `IsaREPL` 0.14.1 is an older synchronous client that carries the same version number as the asynchronous client on the `Isabelle2025-2` branch and does not match that server. Affected files: `scripts/provers/setup_isa_repl.sh`.
 - 2026-08-17: Pin `Performant_Isabelle_ML` to `main` (`91e90a0`) rather than to its `Isabelle2025-2` branch. Only `main` writes the golden-ratio hash constants through `Word.fromLarge`; the branch version raises `Overflow` on Isabelle's default 31-bit-word Poly/ML platform. Switching Isabelle to the 64-bit platform is the alternative and was rejected because it invalidates the prebuilt `HOL-Library` and `NTP4Verif` heaps and does not fit this container's memory.
-- 2026-08-17: Do not write `IsaREPLBackend` until an IsaREPL server can be kept alive and probed. The client API is documented, but the state, error, and rollback mapping the contract needs cannot be verified from documentation alone, and an unverified adapter would claim support the repository does not have.
+- 2026-08-17: Drive Isabelle through Isabelle-MCP's `isabelle mcp_server` PIDE/LSP component instead of IsaREPL, and revert the IsaREPL tooling. IsaREPL hard-depends on an Isabelle patched through `my_better_isabelle_prover`, whose patch modifies Pure/ML and Scala; Isabelle-MCP ships a prebuilt component, needs no patch, and invalidates no session heap. A spike confirmed goals, branching, atomic rejection, completion, and `find_theorems` on a real NTP4VC obligation with the `NTP4Verif` session. Affected files: `proof-search/backend/isabelle_*.py`, `scripts/provers/`.
+- 2026-08-17: Integrate at the LSP layer (`IsabelleLSPClient`) rather than through MCP-over-stdio. The repository already reaches Rocq through coq-lsp, so this keeps one shape for document-oriented provers and avoids wrapping a library in an agent-facing tool protocol. The risk accepted is that the PIDE extension methods are the tool author's own rather than a third-party contract.
+- 2026-08-17: `query` accepts any native diagnostic command in every backend, not just theorem search. Table 1 of the paper gives Rocq five query commands, and the Isabelle and Lean backends expose the same breadth through their own syntax. Affected files: `proof-search/backend/isabelle_backend.py`, `proof-search/backend/lean_backend.py`.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -262,11 +255,17 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-17 Lean: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 90 passed, 39 deselected in 3.61s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
 
+2026-08-17 Isabelle: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_theory_unit.py proof-search/tests/test_isabelle_backend_unit.py` — 30 passed in 0.14s with no Isabelle involved.
+
+2026-08-17 Isabelle: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py` — 3 passed in 164.53s against stock Isabelle2025-2. The run covered open, rejection atomicity, branching, checkpoint and rollback, five query forms, completion, and certificate saving; the saved certificate replayed without errors through a fresh prover. It also opened the real NTP4VC obligation `sorted_tail'vc` with the `NTP4Verif` session, reaching goal `sorted (drop 1 s)`, and left that benchmark file unchanged.
+
+2026-08-17: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 126 passed, 42 deselected in 3.01s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
-- Last completed milestone: 4, the Lean REPL backend.
+- Last completed milestone: 5, the Isabelle backend.
 - Milestone 3 commits:
   - `f8bc4b889396ece605a4d232ca7853f55bd7cefd` — separate the Rocq session, add the backend factory, preserve Dune basenames and mappings, and stabilize cache identity;
   - `2d9080b96a85ff778373fa115342262c1efba694` — run proof control and context search through `ProverBackend`;
@@ -293,7 +292,19 @@ For later milestones, record the date, container command, result, and relevant s
   - Only 2 of the 71 generated `Why3` Lean modules and 2 VC modules are built in the current container, so most NTP4VC Lean obligations cannot be opened until `lake build` is run for them. The integration fixture avoids this by importing only `Mathlib.Tactic`.
   - Elaborating imports dominates `open`: `import Mathlib.Tactic` took about 12 seconds and `import Why3.Base` about 90 seconds. This cost is paid once per session, not per tactic.
   - Helper scopes and the default `aesop` automation require Mathlib. A Lean project without Mathlib can prove goals but cannot open helper scopes.
-- Exact Milestone 5 task: unblock the IsaREPL server first, then implement `IsaREPLBackend` and its protocol parser, parser unit tests, contract tests, and a minimal Isabelle integration fixture, and verify process cleanup and recovery after malformed or rejected commands.
-- Milestone 5 setup status: see the Milestone 5 section above. `scripts/provers/setup_isa_repl.sh` reproduces everything that works; the remaining blocker is the patched Isabelle that IsaREPL requires.
-- Environment changed outside the repository during Milestone 5 work: the four IsaREPL components are registered in `~/.isabelle/Isabelle2025-2/etc/components`; `Isa_REPL`, `Auto_Sledgehammer`, and `Performant_Isabelle_ML` heaps were built; the client packages plus `watchdog`, `lmdb`, `platformdirs`, and `xxhash` were installed into `/opt/venv`; and `~/.isabelle/Isabelle2025-2/etc/settings` was created to cap the JVM and Poly/ML heaps. Deleting that settings file restores Isabelle's stock memory behaviour, at the cost of the server being OOM-killed here.
+- Milestone 5 commits:
+  - `e5fc75e` — revert the IsaREPL tooling;
+  - `133d498` — handle Isabelle theory text;
+  - `c68f795` — add the Isabelle prover backend;
+  - `9a7c0b8` — select Isabelle from configuration and the CLI;
+  - `ec95e8a` — pin and install the Isabelle-MCP toolchain; and
+  - `7232e0b` — record the Lean query surface.
+- Isabelle setup: run `scripts/provers/setup_isabelle_mcp.sh`. It installs `isabelle-mcp` and registers its prebuilt Isabelle component; no patch and no heap rebuild. For NTP4VC obligations pass `--isabelle-logic NTP4Verif --isabelle-session-dir /workspace/NTP4VC`, or set `isabelle.logic` and `isabelle.session_dirs`.
+- Known Isabelle risks:
+  - Starting a prover costs roughly 15 to 25 seconds, and the `NTP4Verif` session is the heavier of the two measured. Each command re-evaluates the proof, which PIDE serves incrementally at about 3 seconds per step on the measured obligations.
+  - Only one backend may be live per process, and a session cannot cross event loops. The CLI satisfies both; a caller that opens two sessions at once will not.
+  - Sledgehammer is not exposed as a tool. `automation_command` defaults to `apply auto`; using sledgehammer would mean writing it into the theory and reading its output back, which is not implemented or tested.
+  - `find_consts` and `find_theorems` searched the whole session, which is why the Isabelle contract test asserts non-empty rather than exact results.
+- Exact Milestone 6 task: select at least one small NTP4VC theorem per prover with known expected results; run each through the same agent entry point and backend selection path; check state rendering, command rejection, rollback, completion detection, and saved proof output; and document commands, tool versions, runtime requirements, and reproducible failures.
+- Environment changed outside the repository: `isabelle-mcp` is installed in `/opt/venv` and its component is registered in `~/.isabelle/Isabelle2025-2/etc/components` (undo with `isabelle-mcp uninstall`). The abandoned IsaREPL attempt also left the four IsaREPL components registered there and built `Isa_REPL`, `Auto_Sledgehammer`, and `Performant_Isabelle_ML` heaps; these are unused and can be removed with `isabelle components -x`. `~/.isabelle/Isabelle2025-2/etc/settings` caps the JVM and Poly/ML heaps for this container's memory; deleting it restores Isabelle's stock behaviour.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
