@@ -374,3 +374,38 @@ def test_cli_logs_detailed_token_and_cost_summary():
     assert "Total tokens: 150" in output
     assert "Estimated cost (USD): $0.1250" in output
     assert "Cache hit rate: 33.3%" in output
+
+
+def test_backend_name_reaches_the_real_context_manager(tmp_path):
+    """main.py must thread the selected backend into ContextManager's prompts.
+
+    Uses the real ContextManager (not ContextDouble) so this exercises the
+    exact wiring initialize_components performs, closing the loop on the
+    backend-aware prompting fix recorded in handoff.md.
+    """
+    from agent.context_manager import ContextManager
+
+    source = source_file(tmp_path)
+    args = make_args(source)
+    config = ProofAgentConfig.default()
+    config.enable_recording = False
+    backend = StubProverBackend()
+
+    components = run(
+        main.initialize_components(
+            args, config, SimpleNamespace(info=lambda *_args: None),
+            backend_builder=lambda _name, **_options: backend,
+            context_manager_factory=ContextManager,
+        )
+    )
+    context_manager = components["controller"].context_manager
+    assert context_manager.chat_session.backend_name == "rocq"
+    assert "Coq" in context_manager.chat_session.messages[0]["content"]
+
+    prompt = context_manager.build_initial_prompt(proof_tree_str="")
+    assert "demo_theorem" in prompt
+    assert "P /\\ Q -> Q /\\ P" in prompt
+
+    run(main.cleanup_components(
+        components, SimpleNamespace(warning=lambda *_args: None)
+    ))

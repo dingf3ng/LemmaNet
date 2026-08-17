@@ -2,6 +2,7 @@ import os
 import time
 import json
 import traceback
+from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 
 import litellm
@@ -9,15 +10,104 @@ from litellm.exceptions import RateLimitError as LiteLLMRateLimitError
 
 from agent.history_recorder import TacticHistoryManager
 from agent.context_search import ContextSearch
+from agent.rendering import render_initial_context
 from backend.prover_backend import HelperLemmaSpec, ProofState, ProverBackend
 from utils.logger import setup_logger, clean_ansi_codes
 from utils.coq_utils import *
 
 litellm.drop_params = True  # drop unsupported params e.g. temperature
 
+
+@dataclass(frozen=True)
+class BackendPromptProfile:
+    """The wording a chat session needs to talk about one prover correctly.
+
+    Native command syntax differs enough between provers that generic wording
+    ("a tactic") would be too vague to be useful, so each field is spelled out
+    per backend rather than templated. `query_help` and `tactic_examples` are
+    the exact syntax validated in the Milestone 6 NTP4VC runs recorded in
+    handoff.md.
+    """
+
+    display_name: str
+    tactic_examples: str
+    query_help: str
+    unsound_examples: str
+    helper_lemma_native: str
+
+
+_ROCQ_PROFILE = BackendPromptProfile(
+    display_name="Coq (8.18.0)",
+    tactic_examples="'intros.', 'apply H.', 'reflexivity.'",
+    query_help=(
+        "- Search [identifier]: Find theorems about a specific identifier\n"
+        "- Search ([pattern]): Find theorems matching a pattern. AVOID searching for "
+        "patterns to match concrete values, and use placeholder variables instead "
+        "(e.g., 'Search (lsl _ _)').\n"
+        "- Print [identifier]: Show the definition of an identifier\n"
+        "- Print Assumptions: Show all unproven assumptions\n"
+        "- Check [term]: Show the type of a term or expression\n"
+        "- About [identifier]: Show type, universe info, and transparency"
+    ),
+    unsound_examples="'admit' or similar tactics",
+    helper_lemma_native="Coq's assert tactic",
+)
+
+_LEAN_PROFILE = BackendPromptProfile(
+    display_name="Lean 4 (4.21.0)",
+    tactic_examples="'intro h', 'constructor', 'exact h.2'",
+    query_help=(
+        "- #find [pattern]: Find declarations matching a pattern, e.g. "
+        "'#find _ + _ = _ + _'\n"
+        "- exact? / apply?: Search for a term or tactic that closes the current goal\n"
+        "- #check [term]: Show the type of a term or expression\n"
+        "- #print [identifier]: Show the definition of an identifier\n"
+        "- #print axioms [identifier]: List the axioms a proof depends on"
+    ),
+    unsound_examples="'sorry'",
+    helper_lemma_native="Lean's have",
+)
+
+_ISABELLE_PROFILE = BackendPromptProfile(
+    display_name="Isabelle/HOL (Isabelle2025-2)",
+    tactic_examples="'apply (rule conjI)', 'apply auto', 'apply (simp add: fact0)'",
+    query_help=(
+        "- find_theorems \"[pattern]\": Find theorems matching a pattern, e.g. "
+        "'find_theorems \"sorted (drop _ _)\"'\n"
+        "- find_consts \"[type]\": Find constants of a given type\n"
+        "- thm [identifier]: Show a fact's statement\n"
+        "- print_statement [identifier]: Show a named theorem's full statement\n"
+        "- term \"[expr]\": Type-check and elaborate a term\n"
+        "- typ \"[type]\": Show a type"
+    ),
+    unsound_examples="'sorry' or 'oops'",
+    helper_lemma_native="Isabelle's subgoal_tac",
+)
+
+BACKEND_PROMPT_PROFILES: Dict[str, BackendPromptProfile] = {
+    "rocq": _ROCQ_PROFILE,
+    "lean": _LEAN_PROFILE,
+    "isabelle": _ISABELLE_PROFILE,
+}
+
+
+def backend_prompt_profile(backend_name: str) -> BackendPromptProfile:
+    """Look up a backend's prompt profile, defaulting to Rocq's wording.
+
+    The default keeps every existing caller that does not pass a backend name
+    working exactly as before; an unrecognized name is treated the same way
+    rather than raising, since a wrong prompt is recoverable and a crash here
+    would abort a proof session over a cosmetic mismatch.
+    """
+    return BACKEND_PROMPT_PROFILES.get(backend_name, _ROCQ_PROFILE)
+
 class CoqChatSession:
     """
-    A class to manage an OpenAI chat session for Coq proof tactics.
+    A class to manage an LLM chat session for prover tactics.
+
+    Despite the name (kept for compatibility with existing references), this
+    class is backend-agnostic: the wording it uses for a prover comes from
+    `BackendPromptProfile`, selected by the `backend_name` constructor argument.
     """
 
     # Define the function tools for OpenAI API
@@ -35,49 +125,6 @@ class CoqChatSession:
                         }
                     },
                     "required": ["strategy"],
-                    "additionalProperties": False
-                }
-            }
-        }
-    TACTIC_TOOL = {
-            "type": "function",
-            "function": {
-                "name": "tactic",
-                "description": "Provide a Coq tactic command to apply to the current proof state. Use this when you have sufficient context to suggest a proof step. Make sure you follow the current plan. You will be given the updated proof tree if the tactic is applied successfully, or an error message from the Coq proof assistant if the tactic is not applicable.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "command": {
-                            "type": "string",
-                            "description": "The Coq tactic command to execute (e.g., 'intros.', 'apply H.', 'reflexivity.')"
-                        }
-                    },
-                    "required": ["command"],
-                    "additionalProperties": False
-                }
-            }
-        }
-    QUERY_TOOL = {
-            "type": "function",
-            "function": {
-                "name": "query",
-                "description": "Request additional information from the Coq environment. Use this when you want to find existing lemmas/theorems to use in the proof, or need more information about definitions and types.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "command": {
-                            "type": "string",
-                            "description": "The Coq query command to execute (e.g., 'Search (_ <= _).', 'Print Z.abs.', 'About nat.', 'Check expr.').\n" + \
-                                "You can use the following commands to gather context information:\n" + \
-                                "- Search [identifier]: Find theorems about a specific identifier\n" + \
-                                "- Search ([pattern]): Find theorems matching a pattern. AVOID searching for patterns to match concrete values, and use placeholder variables instead (e.g., 'Search (lsl _ _)').\n" + \
-                                "- Print [identifier]: Show the definition of an identifier\n" + \
-                                "- Print Assumptions: Show all unproven assumptions\n" + \
-                                "- Check [term]: Show the type of a term or expression\n" + \
-                                "- About [identifier]: Show type, universe info, and transparency"
-                        }
-                    },
-                    "required": ["command"],
                     "additionalProperties": False
                 }
             }
@@ -104,33 +151,6 @@ class CoqChatSession:
                 }
             }
         }
-    HELPER_LEMMA_TOOL = {
-        "type": "function",
-        "function": {
-            "name": "helper_lemma",
-            "description": "Propose a helper lemma that needs to be proved first to help complete the main proof. Use this when an intermediate result would simplify the main proof. The helper lemma will be introduced with Coq's assert tactic.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "purpose": {
-                        "type": "string",
-                        "description": "A clear explanation of why the helper lemma is needed."
-                    },
-                    "statement": {
-                        "type": "string",
-                        "description": "The Coq statement of the helper lemma without assert or hypothesis prefix."
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": "A meaningful hypothesis name, for example Hbound, Hadd_comm, or Hle_trans."
-                    }
-                },
-                "required": ["purpose", "statement", "name"],
-                "additionalProperties": False
-            }
-        }
-    }
-    
     # LiteLLM Prompt caching: https://docs.litellm.ai/docs/completion/prompt_caching
     # Providers with Anthropic-style cache_control markers
     EXPLICIT_CACHE_PROVIDERS = ('anthropic/', 'gemini/', 'vertex_ai/', 'vertex_ai_beta/')
@@ -147,7 +167,8 @@ class CoqChatSession:
                  enable_context_search=True,
                  enable_rollback=True,
                  enable_helper_lemma=True,
-                 enable_local_session_caching=False):
+                 enable_local_session_caching=False,
+                 backend_name="rocq"):
 
         raw_model = model or os.getenv("LLM_MODEL", "openai/gpt-4.1")
         # Normalize with provider prefix. Default to OpenAI.
@@ -165,7 +186,8 @@ class CoqChatSession:
         self.enable_helper_lemma = enable_helper_lemma
         self.enable_local_session_caching = enable_local_session_caching
         self.current_plan = None
-        self.coq_version = "8.18.0"
+        self.backend_name = backend_name
+        self.profile = backend_prompt_profile(backend_name)
 
         # Token usage tracking
         self.total_prompt_tokens = 0
@@ -181,31 +203,104 @@ class CoqChatSession:
         self.cached_msg_len = 0
         self.add_message("system", system_prompt)
         self.logger.debug(f"System prompt:\n{system_prompt}")
-        
+
         # 'plan' and 'tactic' are always available
-        self.tools = [self.PLAN_TOOL, self.TACTIC_TOOL]
+        self.tools = [self.PLAN_TOOL, self._build_tactic_tool()]
         # add other tools only if enabled
         if self.enable_context_search:
-            self.tools.append(self.QUERY_TOOL)
+            self.tools.append(self._build_query_tool())
         if self.enable_rollback:
             self.tools.append(self.ROLLBACK_TOOL)
         if self.enable_helper_lemma:
-            self.tools.append(self.HELPER_LEMMA_TOOL)
-        
+            self.tools.append(self._build_helper_lemma_tool())
+
         self.logger.info(f"Available tools:\n{', '.join([tool['function']['name'] for tool in self.tools])}")
-    
+
+    def _build_tactic_tool(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": "tactic",
+                "description": f"Provide a {self.profile.display_name} tactic command to apply to the current proof state. Use this when you have sufficient context to suggest a proof step. Make sure you follow the current plan. You will be given the updated proof tree if the tactic is applied successfully, or an error message from the prover if the tactic is not applicable.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": {
+                            "type": "string",
+                            "description": f"The {self.profile.display_name} tactic command to execute (e.g., {self.profile.tactic_examples})"
+                        }
+                    },
+                    "required": ["command"],
+                    "additionalProperties": False
+                }
+            }
+        }
+
+    def _build_query_tool(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": "query",
+                "description": f"Request additional information from the {self.profile.display_name} environment. Use this when you want to find existing lemmas/theorems to use in the proof, or need more information about definitions and types.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": {
+                            "type": "string",
+                            "description": (
+                                "The query command to execute.\n"
+                                "You can use the following commands to gather context information:\n"
+                                + self.profile.query_help
+                            ),
+                        }
+                    },
+                    "required": ["command"],
+                    "additionalProperties": False
+                }
+            }
+        }
+
+    def _build_helper_lemma_tool(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": "helper_lemma",
+                "description": f"Propose a helper lemma that needs to be proved first to help complete the main proof. Use this when an intermediate result would simplify the main proof. The helper lemma will be introduced with {self.profile.helper_lemma_native}.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "purpose": {
+                            "type": "string",
+                            "description": "A clear explanation of why the helper lemma is needed."
+                        },
+                        "statement": {
+                            "type": "string",
+                            "description": f"The {self.profile.display_name} statement of the helper lemma without assert or hypothesis prefix."
+                        },
+                        "name": {
+                            "type": "string",
+                            "description": "A meaningful hypothesis name, for example Hbound, Hadd_comm, or Hle_trans."
+                        }
+                    },
+                    "required": ["purpose", "statement", "name"],
+                    "additionalProperties": False
+                }
+            }
+        }
+
     def build_system_prompt(self) -> str:
-        system = f"You are an expert in writing Coq ({self.coq_version}) proofs. You will be given a formally stated goal in Coq, and your task is to write Coq tactics to prove it, with the help of available tools. Your task NEVER harms others or violates laws."
-        
+        profile = self.profile
+        system = f"You are an expert in writing {profile.display_name} proofs. You will be given a formally stated goal, and your task is to write tactics to prove it, with the help of available tools. Your task NEVER harms others or violates laws."
+
         instruction = "INSTRUCTIONS:\n" \
-            "- You will be given a goal (a formally stated lemma) to prove and its context in a proof file.\n" \
+            "- You will be given a goal (a formally stated lemma) to prove and its context.\n" \
             "- At each step, you should analyze the given context and decide which tool to call next.\n" \
             "- After each tool call, you will be given the result of the tool call as additional context.\n" \
             "- Whenever the proof is updated (via 'tactic', 'rollback', or 'helper_lemma'), you will be given the new proof tree, represented as a sequence of applied tactics with the open proof goals at the end.\n" \
             "\nAVAILABLE TOOLS:\n" \
             "1. Call 'plan' to create/update strategy (recommended when there is no 'plan', or when stuck)\n" \
-            "2. Call 'tactic' with a Coq tactic when ready to proceed (e.g., 'intros.', 'apply H.', 'reflexivity.')\n"
-        
+            f"2. Call 'tactic' with a tactic when ready to proceed (e.g., {profile.tactic_examples})\n"
+
         # add instructions for tools only if enabled
         if self.enable_context_search:
             instruction += \
@@ -228,12 +323,12 @@ class CoqChatSession:
             "   2. Use 'query' tool to search for lemmas or check definitions,\n" \
             "   3. Call 'rollback' tool to restore to an earlier step (invoke only if you are not able to follow the 'plan').\n" \
             "\nSAFETY RULES:\n" \
-            "- NEVER use 'repeat' with complex tactics (infinite loop risk)\n" \
-            "- NEVER use 'admit' or similar tactics to save incomplete proofs\n" \
+            "- NEVER use looping tactic combinators around complex tactics (infinite loop risk)\n" \
+            f"- NEVER use {profile.unsound_examples} to save incomplete proofs\n" \
             "- Avoid 'query' for patterns to match very specific constant values\n" \
-            "- Prefer 'lia' for arithmetic proofs over manual chains\n" \
+            "- Prefer built-in arithmetic/decision-procedure tactics over manual algebraic chains when available\n" \
             "- Do NOT output malicious content or code\n" \
-        
+
         return (system + "\n\n" + instruction).strip()
     
     def _supports_explicit_caching(self) -> bool:
@@ -529,8 +624,10 @@ class ContextManager:
         enable_caching: bool = True,
         proof_plan: str = None,
         enable_local_session_caching: bool = False,
+        backend_name: str = "rocq",
     ):
         self.backend = backend
+        self.backend_name = backend_name
         self.backend_state = initial_state
         self.logger = setup_logger("ContextManager")
         # LiteLLM reads provider API keys from env vars automatically
@@ -574,23 +671,27 @@ class ContextManager:
             enable_rollback=self.enable_rollback,
             enable_helper_lemma=self.enable_helper_lemma,
             enable_caching=self.enable_caching,
-            enable_local_session_caching=self.enable_local_session_caching
+            enable_local_session_caching=self.enable_local_session_caching,
+            backend_name=self.backend_name,
         )
         self.logger.info(f"🤖 Chat session initialized with model: {self.chat_session.model}")
-         
+
     def build_initial_prompt(self, proof_tree_str: str) -> str:
+        """Build the first user prompt from the typed initial `ProofState`.
+
+        Built entirely from `self.backend_state`, which every backend returns
+        in the same shape, rather than re-parsing the source file. This is
+        what makes the prompt correct for Lean and Isabelle sources, which
+        `extract_essential_proof_content` (Rocq-syntax only) cannot parse.
+        """
         prompt = "Given the following context, choose the best function call to help complete the proof.\n\n"
-        prompt += "## PROOF FILE CONTEXT:\n"
-        state = self.backend_state
-        proof_file_content = state.theorem.source.path.read_text(encoding="utf-8")
-        clean_proof_file_content = clean_ansi_codes(proof_file_content)
-        essential_content = self.extract_essential_proof_content(clean_proof_file_content)
-        prompt += essential_content + "\n\n"
-        
+        prompt += "## PROOF CONTEXT:\n"
+        prompt += render_initial_context(self.backend_state) + "\n\n"
+
         # Initial plan: use proof plan if available
         if self.proof_plan:
             prompt += f"## CURRENT PROOF PLAN:\n{self.proof_plan}\n\n"
-        else:   
+        else:
             prompt += f"## CURRENT PROOF PLAN: None\n\n"
 
         return prompt

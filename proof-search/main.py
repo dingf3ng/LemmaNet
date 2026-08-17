@@ -223,6 +223,7 @@ async def initialize_components(
             enable_caching=config.llm.enable_caching,
             proof_plan=proof_plan,
             enable_local_session_caching=args.local_session_caching,
+            backend_name=backend_name,
         )
         controller = ProofController(
             backend=backend,
