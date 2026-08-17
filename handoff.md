@@ -142,8 +142,7 @@ Stop when the contract suite and minimal Isabelle proof pass in a fresh containe
 - A theory's name must match its file name. The working copy is renamed to its temporary name, and a saved certificate is renamed to its destination; saving under the original file name therefore reproduces the original header.
 - `sorry` is a terminal proof command and Isabelle prints no proof state for it, so the initial goal is read from the end of the theorem's statement rather than from the placeholder.
 - An unfinished proof also makes the theory's closing `end` fail. Only errors overlapping the commands just evaluated reject a command; errors past them are an artefact of the proof still being open.
-- A session belongs to the event loop that opened it, because the client's subprocess transport, reader task, and locks are created there. The CLI already runs everything under one `asyncio.run`; a session cannot be opened in one loop and used in another.
-- `isabelle_mcp` keeps one evaluation state per process, so only one backend may be live at a time in a process.
+- The asynchronous client is loop-bound and `isabelle_mcp` keeps one evaluation state per process. The adapter absorbs both: every session runs on one private loop owned by the backend, and evaluations are serialized on it. Callers use any event loop, a fresh loop per call, or several live sessions, exactly as with Rocq and Lean. The residual differences are that two Isabelle sessions in one process evaluate one after another rather than in parallel, and that each session is a full Isabelle process needing about 2 GB.
 
 ### 6. Validate NTP4VC
 
@@ -189,6 +188,8 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-17: Pin `Performant_Isabelle_ML` to `main` (`91e90a0`) rather than to its `Isabelle2025-2` branch. Only `main` writes the golden-ratio hash constants through `Word.fromLarge`; the branch version raises `Overflow` on Isabelle's default 31-bit-word Poly/ML platform. Switching Isabelle to the 64-bit platform is the alternative and was rejected because it invalidates the prebuilt `HOL-Library` and `NTP4Verif` heaps and does not fit this container's memory.
 - 2026-08-17: Drive Isabelle through Isabelle-MCP's `isabelle mcp_server` PIDE/LSP component instead of IsaREPL, and revert the IsaREPL tooling. IsaREPL hard-depends on an Isabelle patched through `my_better_isabelle_prover`, whose patch modifies Pure/ML and Scala; Isabelle-MCP ships a prebuilt component, needs no patch, and invalidates no session heap. A spike confirmed goals, branching, atomic rejection, completion, and `find_theorems` on a real NTP4VC obligation with the `NTP4Verif` session. Affected files: `proof-search/backend/isabelle_*.py`, `scripts/provers/`.
 - 2026-08-17: Integrate at the LSP layer (`IsabelleLSPClient`) rather than through MCP-over-stdio. The repository already reaches Rocq through coq-lsp, so this keeps one shape for document-oriented provers and avoids wrapping a library in an agent-facing tool protocol. The risk accepted is that the PIDE extension methods are the tool author's own rather than a third-party contract.
+- 2026-08-17: The backends must be interchangeable, so `IsabelleBackend` runs every session on a private event loop it owns rather than the caller's. The asynchronous client underneath binds its subprocess transport, reader task, and locks to the creating loop, and `isabelle_mcp.evaluation` guards one in-flight evaluation per process; absorbing both in the adapter keeps the contract identical to Rocq and Lean instead of pushing an event-loop rule onto callers. Affected files: `proof-search/backend/isabelle_backend.py`.
+- 2026-08-17: Add `proof-search/tests/test_backend_parity.py`, one contract scenario run against every implemented backend. `AGENTS.md` asks for contract tests that run against every implementation, and until now only the deterministic stub was covered; a shared scenario is what actually shows the three provers behave the same.
 - 2026-08-17: `query` accepts any native diagnostic command in every backend, not just theorem search. Table 1 of the paper gives Rocq five query commands, and the Isabelle and Lean backends expose the same breadth through their own syntax. Affected files: `proof-search/backend/isabelle_backend.py`, `proof-search/backend/lean_backend.py`.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
@@ -261,6 +262,10 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-17: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 126 passed, 42 deselected in 3.01s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
 
+2026-08-17 parity: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_backend_parity.py` — 3 passed in 73.23s. The same scenario ran against Rocq, Lean, and Isabelle: open, setup, checkpoint, rejected command with unchanged state, branching, rollback, query, foreign-checkpoint rejection, completion, invalid `apply` after completion, certificate saving with overwrite behaviour, source preservation, and idempotent close.
+
+2026-08-17 Isabelle: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py` — 2 passed, 1 skipped in 124.27s, driving the backend with one `asyncio.run` per operation. The skip is `test_two_sessions_are_live_at_once`: two sessions need about 4400 MB and 3365 MB were available.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
@@ -302,7 +307,7 @@ For later milestones, record the date, container command, result, and relevant s
 - Isabelle setup: run `scripts/provers/setup_isabelle_mcp.sh`. It installs `isabelle-mcp` and registers its prebuilt Isabelle component; no patch and no heap rebuild. For NTP4VC obligations pass `--isabelle-logic NTP4Verif --isabelle-session-dir /workspace/NTP4VC`, or set `isabelle.logic` and `isabelle.session_dirs`.
 - Known Isabelle risks:
   - Starting a prover costs roughly 15 to 25 seconds, and the `NTP4Verif` session is the heavier of the two measured. Each command re-evaluates the proof, which PIDE serves incrementally at about 3 seconds per step on the measured obligations.
-  - Only one backend may be live per process, and a session cannot cross event loops. The CLI satisfies both; a caller that opens two sessions at once will not.
+  - Each session is a full Isabelle process costing about 2 GB: available memory fell from 3470 MB to 1511 MB when one started. Two concurrent sessions do not fit in this container, so `test_two_sessions_are_live_at_once` skips here and runs on a larger machine.
   - Sledgehammer is not exposed as a tool. `automation_command` defaults to `apply auto`; using sledgehammer would mean writing it into the theory and reading its output back, which is not implemented or tested.
   - `find_consts` and `find_theorems` searched the whole session, which is why the Isabelle contract test asserts non-empty rather than exact results.
 - Exact Milestone 6 task: select at least one small NTP4VC theorem per prover with known expected results; run each through the same agent entry point and backend selection path; check state rendering, command rejection, rollback, completion detection, and saved proof output; and document commands, tool versions, runtime requirements, and reproducible failures.
