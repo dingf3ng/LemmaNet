@@ -266,6 +266,8 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-17 Isabelle: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py` — 2 passed, 1 skipped in 124.27s, driving the backend with one `asyncio.run` per operation. The skip is `test_two_sessions_are_live_at_once`: two sessions need about 4400 MB and 3365 MB were available.
 
+2026-08-17 Isabelle, after the container's memory was increased to 11948 MB total (8016 MB available at rest): `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py::test_two_sessions_are_live_at_once` — 1 passed in 56.06s. Two concurrent Isabelle sessions opened, advanced independently, and correctly rejected a checkpoint foreign to one of them.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
@@ -307,7 +309,7 @@ For later milestones, record the date, container command, result, and relevant s
 - Isabelle setup: run `scripts/provers/setup_isabelle_mcp.sh`. It installs `isabelle-mcp` and registers its prebuilt Isabelle component; no patch and no heap rebuild. For NTP4VC obligations pass `--isabelle-logic NTP4Verif --isabelle-session-dir /workspace/NTP4VC`, or set `isabelle.logic` and `isabelle.session_dirs`.
 - Known Isabelle risks:
   - Starting a prover costs roughly 15 to 25 seconds, and the `NTP4Verif` session is the heavier of the two measured. Each command re-evaluates the proof, which PIDE serves incrementally at about 3 seconds per step on the measured obligations.
-  - Each session is a full Isabelle process costing about 2 GB: available memory fell from 3470 MB to 1511 MB when one started. Two concurrent sessions do not fit in this container, so `test_two_sessions_are_live_at_once` skips here and runs on a larger machine.
+  - Each session is a full Isabelle process costing about 2 GB: available memory fell from 3470 MB to 1511 MB when one started. The container was later given more memory (11948 MB total, 8016 MB available at rest); with that headroom `test_two_sessions_are_live_at_once` passes rather than skipping. See the 2026-08-17 test record entry below.
   - Sledgehammer is not exposed as a tool. `automation_command` defaults to `apply auto`; using sledgehammer would mean writing it into the theory and reading its output back, which is not implemented or tested.
   - `find_consts` and `find_theorems` searched the whole session, which is why the Isabelle contract test asserts non-empty rather than exact results.
 - Exact Milestone 6 task: select at least one small NTP4VC theorem per prover with known expected results; run each through the same agent entry point and backend selection path; check state rendering, command rejection, rollback, completion detection, and saved proof output; and document commands, tool versions, runtime requirements, and reproducible failures.
