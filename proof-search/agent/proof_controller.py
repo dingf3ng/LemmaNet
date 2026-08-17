@@ -6,6 +6,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from agent import visualizer
 from agent.context_manager import ContextManager
 from agent.proof_tree import ProofTree
+from agent.rendering import render_goals, render_hypotheses
 from backend.prover_backend import (
     Checkpoint,
     CommandKind,
@@ -21,33 +22,6 @@ from utils.config import InteractiveConfig
 from utils.coq_utils import goal_diff, hints_from_error, parse_assert_statement
 from utils.logger import clean_ansi_codes, setup_logger
 from utils.recorder import create_proof_recorder
-
-
-def render_goals(state: ProofState) -> str:
-    """Render typed goals for prompts and the existing proof-tree UI."""
-    if not state.goals:
-        return ""
-    if len(state.goals) == 1:
-        return state.goals[0].conclusion
-    return "\n\n".join(
-        f"Goal {index + 1}:\n{goal.conclusion}"
-        for index, goal in enumerate(state.goals)
-    )
-
-
-def render_hypotheses(state: ProofState) -> str:
-    """Render hypotheses for the focused goal."""
-    if not state.goals:
-        return ""
-    return "\n".join(
-        _render_context_entry(entry) for entry in state.goals[0].hypotheses
-    )
-
-
-def _render_context_entry(entry) -> str:
-    if entry.value_text is None:
-        return f"{entry.name} : {entry.type_text}"
-    return f"{entry.name} := {entry.value_text} : {entry.type_text}"
 
 
 class ProofController:
