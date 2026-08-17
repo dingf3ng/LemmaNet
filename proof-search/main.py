@@ -17,6 +17,7 @@ from agent.context_manager import ContextManager
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController, render_goals, render_hypotheses
 from backend.coqpyt_backend import discover_theorem_name
+from backend.isabelle_theory import discover_theorem_name as discover_isabelle_theorem_name
 from backend.lean_protocol import discover_theorem_name as discover_lean_theorem_name
 from backend.factory import SUPPORTED_BACKENDS, create_backend
 from backend.prover_backend import (
@@ -57,6 +58,15 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--lean-project",
         type=Path,
         help="Lake project supplying Lean's search path and Mathlib",
+    )
+    parser.add_argument(
+        "--isabelle-logic",
+        help="Isabelle session to load (e.g. NTP4Verif); default HOL",
+    )
+    parser.add_argument(
+        "--isabelle-session-dir",
+        action="append",
+        help="Directory holding Isabelle ROOT files; repeatable",
     )
     parser.add_argument("--workspace")
     parser.add_argument("--local-session-caching", action="store_true")
@@ -123,6 +133,14 @@ def _backend_options(
     args: argparse.Namespace, config: ProofAgentConfig, backend_name: str
 ) -> dict[str, Any]:
     """Collect the options that only one backend understands."""
+    if backend_name == "isabelle":
+        return {
+            "logic": args.isabelle_logic or config.isabelle.logic,
+            "session_dirs": (
+                args.isabelle_session_dir or config.isabelle.session_dirs
+            ),
+            "automation": config.isabelle.automation,
+        }
     if backend_name != "lean":
         return {}
     return {
@@ -143,6 +161,8 @@ def _theorem_name(
         return discover_theorem_name(source)
     if backend_name == "lean":
         return discover_lean_theorem_name(source.read_text(encoding="utf-8"))
+    if backend_name == "isabelle":
+        return discover_isabelle_theorem_name(source.read_text(encoding="utf-8"))
     raise ValueError(f"--theorem is required for backend {backend_name}")
 
 

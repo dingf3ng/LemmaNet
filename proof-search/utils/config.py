@@ -45,6 +45,13 @@ class LeanConfig:
     automation: Optional[str] = "aesop"
 
 @dataclass
+class IsabelleConfig:
+    """Configuration for the Isabelle backend (Isabelle-MCP / PIDE)."""
+    logic: str = "HOL"                       # e.g. NTP4Verif for NTP4VC
+    session_dirs: List[str] = field(default_factory=list)
+    automation: Optional[str] = "apply auto"
+
+@dataclass
 class BackendConfig:
     """Selected prover backend."""
     name: str = "rocq"
@@ -58,6 +65,7 @@ class ProofAgentConfig:
     llm: LLMConfig
     coq: CoqConfig
     lean: LeanConfig = field(default_factory=LeanConfig)
+    isabelle: IsabelleConfig = field(default_factory=IsabelleConfig)
     backend: BackendConfig = field(default_factory=BackendConfig)
     interactive: InteractiveConfig = field(default_factory=InteractiveConfig)
 
@@ -102,6 +110,7 @@ class ProofAgentConfig:
             llm=LLMConfig(**llm_config),
             coq=CoqConfig(**config_dict.get('coq', {})),
             lean=LeanConfig(**config_dict.get('lean', {})),
+            isabelle=IsabelleConfig(**config_dict.get('isabelle', {})),
             backend=BackendConfig(**config_dict.get('backend', {})),
             interactive=InteractiveConfig(**config_dict.get('interactive', {})),
             log_level=config_dict.get("log_level", "INFO"),
@@ -162,6 +171,7 @@ class ProofAgentConfig:
             'llm': asdict(self.llm),
             'coq': asdict(self.coq),
             'lean': asdict(self.lean),
+            'isabelle': asdict(self.isabelle),
             'backend': asdict(self.backend),
             'enable_rollback': self.enable_rollback,
             'log_level': self.log_level,
@@ -176,7 +186,7 @@ class ProofAgentConfig:
         """Update configuration from dictionary."""
         for key, value in updates.items():
             if hasattr(self, key):
-                if key in ['llm', 'coq', 'lean', 'backend']:
+                if key in ['llm', 'coq', 'lean', 'isabelle', 'backend']:
                     # Update nested config objects
                     config_obj = getattr(self, key)
                     for sub_key, sub_value in value.items():

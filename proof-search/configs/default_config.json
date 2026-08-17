@@ -29,6 +29,11 @@
     "open_timeout": null,
     "automation": "aesop"
   },
+  "isabelle": {
+    "logic": "HOL",
+    "session_dirs": [],
+    "automation": "apply auto"
+  },
   "interactive": {
     "enabled": false
   },

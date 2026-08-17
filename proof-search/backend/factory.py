@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .coqpyt_backend import CoqLibraryPath, CoqPytBackend
+from .isabelle_backend import IsabelleBackend
 from .lean_backend import LeanReplBackend
 from .prover_backend import ProverBackend
 
@@ -14,7 +15,7 @@ class UnknownBackendError(ValueError):
     """Raised when configuration names an unavailable backend."""
 
 
-SUPPORTED_BACKENDS = ("rocq", "lean")
+SUPPORTED_BACKENDS = ("rocq", "lean", "isabelle")
 
 
 def _rocq_backend(
@@ -51,6 +52,15 @@ def _lean_backend(*, timeout: int, options: Mapping[str, Any]) -> ProverBackend:
     )
 
 
+def _isabelle_backend(*, timeout: int, options: Mapping[str, Any]) -> ProverBackend:
+    return IsabelleBackend(
+        logic=options.get("logic") or "HOL",
+        session_dirs=options.get("session_dirs") or (),
+        timeout=timeout,
+        automation=options.get("automation", "apply auto"),
+    )
+
+
 def create_backend(
     name: str,
     *,
@@ -71,6 +81,8 @@ def create_backend(
         )
     if normalized == "lean":
         return _lean_backend(timeout=timeout, options=options or {})
+    if normalized == "isabelle":
+        return _isabelle_backend(timeout=timeout, options=options or {})
     raise UnknownBackendError(
         f"unsupported backend {name!r}; available: {', '.join(SUPPORTED_BACKENDS)}"
     )

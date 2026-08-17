@@ -10,6 +10,7 @@ import pytest
 
 import main
 from backend.coqpyt_backend import CoqPytBackend
+from backend.isabelle_backend import IsabelleBackend
 from backend.lean_backend import LeanReplBackend
 from backend.factory import UnknownBackendError, create_backend
 from tests.stub_backend import StubProverBackend
@@ -30,6 +31,8 @@ def make_args(source: Path):
         coqproject_option=None,
         lean_repl=None,
         lean_project=None,
+        isabelle_logic=None,
+        isabelle_session_dir=None,
         workspace=None,
         plan=None,
         local_session_caching=False,
@@ -82,10 +85,61 @@ def test_factory_keeps_rocq_as_default_and_forwards_project_options(tmp_path):
     assert backend._coqproject_extra_options == ("-arg -w",)
 
 
-@pytest.mark.parametrize("name", ["isabelle", "unknown"])
-def test_factory_rejects_unimplemented_backends(name):
+def test_factory_rejects_unknown_backends():
     with pytest.raises(UnknownBackendError):
-        create_backend(name)
+        create_backend("unknown")
+
+
+def test_factory_builds_isabelle_from_backend_options():
+    backend = create_backend(
+        "isabelle",
+        timeout=90,
+        options={
+            "logic": "NTP4Verif",
+            "session_dirs": ["/workspace/NTP4VC"],
+            "automation": "apply force",
+        },
+    )
+    assert isinstance(backend, IsabelleBackend)
+    assert backend._logic == "NTP4Verif"
+    assert backend._session_dirs == ["/workspace/NTP4VC"]
+    assert backend._timeout == 90
+    assert backend.automation_command() == "apply force"
+
+
+def test_cli_forwards_isabelle_options(tmp_path):
+    source = tmp_path / "Demo.thy"
+    source.write_text(
+        'theory Demo\n  imports Main\nbegin\ntheorem demo_theorem:\n'
+        '  shows "True"\n  sorry\nend\n',
+        encoding="utf-8",
+    )
+    args = make_args(source)
+    args.backend = "isabelle"
+    args.theorem = None
+    args.isabelle_logic = "NTP4Verif"
+    args.isabelle_session_dir = ["/workspace/NTP4VC"]
+    config = ProofAgentConfig.default()
+    captured = {}
+    backend = StubProverBackend()
+
+    def builder(name, **kwargs):
+        captured.update(name=name, **kwargs)
+        return backend
+
+    components = run(
+        main.initialize_components(
+            args, config, SimpleNamespace(info=lambda *_args: None),
+            backend_builder=builder,
+            context_manager_factory=ContextDouble,
+        )
+    )
+    assert captured["name"] == "isabelle"
+    assert captured["options"]["logic"] == "NTP4Verif"
+    assert captured["options"]["session_dirs"] == ["/workspace/NTP4VC"]
+    run(main.cleanup_components(
+        components, SimpleNamespace(warning=lambda *_args: None)
+    ))
 
 
 def test_factory_builds_lean_from_backend_options(tmp_path):
@@ -202,8 +256,11 @@ def test_partial_construction_failure_closes_backend(tmp_path):
 def test_cli_exposes_only_implemented_backend_choices():
     assert main.parse_arguments(["demo.v", "--backend", "rocq"]).backend == "rocq"
     assert main.parse_arguments(["demo.lean", "--backend", "lean"]).backend == "lean"
+    assert main.parse_arguments(
+        ["demo.thy", "--backend", "isabelle"]
+    ).backend == "isabelle"
     with pytest.raises(SystemExit):
-        main.parse_arguments(["demo.thy", "--backend", "isabelle"])
+        main.parse_arguments(["demo.v", "--backend", "nonsense"])
 
 
 def test_cancellation_releases_backend(tmp_path, monkeypatch):
