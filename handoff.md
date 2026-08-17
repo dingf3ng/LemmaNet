@@ -139,10 +139,13 @@ What is verified working:
 
 What is not resolved:
 
-- The server does not stay up. With the registration-free bootstrap, `Isabelle_Thread.join` returns immediately, the bootstrap reaches its terminating `error "IGNORE THIS ERROR"`, and the process exits a few seconds after the port opens. Whether this is a consequence of dropping `register_thy` or of running under `isabelle build` rather than a patched distribution is not established.
+- The server accepts no clients. Replacing upstream's `Isabelle_Thread.join` with a blocking loop keeps the process and the listening socket alive indefinitely, so the earlier "server exits after a few seconds" symptom is resolved and was only a bootstrap artefact. The accept thread forked inside `REPL_Server.startup` still never services a connection: the kernel completes the TCP handshake from the listen backlog, and the client then blocks forever in `Client.__aenter__` before the version exchange. Removing `REPL.disable_output ()` does not change this. The client and server agree on protocol version `0.14.1`, so this is not a handshake mismatch.
+- The likely cause is the same missing patch. `isabelle-packaging-ci/PACKAGING_DESIGN.md` states that the patch modifies Pure/ML and Scala, not only that it adds `register_thy`, so stock Isabelle is not expected to run this server's threading and socket code at all.
 - Container memory is a second, independent constraint. About 3 GB of the 7.8 GB is available; the rest is the VS Code server. The stock 4 GB JVM heap gets the server OOM-killed at startup, and a server on the `NTP4Verif` base session — the one NTP4VC obligations need — was OOM-killed even before reaching the `register_thy` error.
 
-Next step is to decide between obtaining a patched Isabelle (the author publishes one built from `my_better_isabelle_prover`, which requires an `Admin/build_release` run and far more memory than this container has) and establishing why the accept thread does not survive without registration. Do not write `IsaREPLBackend` before a server can be kept alive and probed: its state, error, and rollback mapping cannot be verified against the documented client API alone.
+Next step is to obtain a patched Isabelle rather than to keep working around the stock one. The author builds one from `my_better_isabelle_prover` through `Admin/build_release` and publishes it to a conda channel; asking the NTP4VC authors for their prepared image is the cheaper route, since NTP4VC and this repository come from the same group. Note that the memory constraint is independent and survives that fix: a server on the `NTP4Verif` base session was OOM-killed here regardless of patching.
+
+Do not write `IsaREPLBackend` before a server can be kept alive and probed: its state, error, and rollback mapping cannot be verified against the documented client API alone.
 
 - Pin and document the Isabelle and IsaREPL versions used by NTP4VC.
 - Implement `IsaREPLBackend` and its protocol parser.
