@@ -10,7 +10,7 @@ import pytest
 import main
 from backend.coqpyt_backend import CoqPytBackend
 from backend.factory import UnknownBackendError, create_backend
-from backend.fake_backend import FakeProverBackend
+from tests.stub_backend import StubProverBackend
 from backend.prover_backend import LifecycleState
 from utils.config import ProofAgentConfig
 
@@ -89,7 +89,7 @@ def test_initialize_and_cleanup_use_selected_backend(tmp_path):
     config = ProofAgentConfig.default()
     config.enable_recording = False
     captured = {}
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
 
     def builder(name, **options):
         captured["name"] = name
@@ -117,7 +117,7 @@ def test_initialize_and_cleanup_use_selected_backend(tmp_path):
 def test_partial_construction_failure_closes_backend(tmp_path):
     source = source_file(tmp_path)
     config = ProofAgentConfig.default()
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
 
     def builder(_name, **_options):
         return backend
@@ -151,7 +151,7 @@ def test_cancellation_releases_backend(tmp_path, monkeypatch):
     config.enable_recording = False
     config.output_dir = str(tmp_path / "output")
     config.log_file = str(tmp_path / "cancel.log")
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     identity = main.TheoremIdentity(
         main.SourceLocation(source, tmp_path), "demo_theorem"
     )

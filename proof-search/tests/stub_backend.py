@@ -1,17 +1,17 @@
-"""Deterministic backend used to run the common backend contract tests."""
+"""Deterministic backend stub used by backend and agent unit tests."""
 
 from pathlib import Path
 
-from .prover_backend import (
+from backend.prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidCheckpointError, InvalidLifecycleError,
-    HelperLemmaCommands, HelperLemmaSpec, LifecycleState, ProofState, ProverBackend,
+    HelperLemmaCommands, HelperLemmaSpec, LifecycleState, ProofState, ProverBackend, ProverBackendError,
     ProverFeedback, ProvingContext, QueryResult, SavedProofCertificate,
     TheoremIdentity,
 )
 
 
-class FakeProverBackend(ProverBackend):
+class StubProverBackend(ProverBackend):
     """A scripted prover for one theorem with predictable branching."""
 
     _capabilities = BackendCapabilities()
@@ -67,7 +67,7 @@ class FakeProverBackend(ProverBackend):
         }
         goals = transitions.get((before.revision, command))
         if goals is None:
-            feedback = (ProverFeedback("scripted tactic does not apply", FeedbackSeverity.ERROR, "FAKE001"),)
+            feedback = (ProverFeedback("scripted tactic does not apply", FeedbackSeverity.ERROR, "STUB001"),)
             raise CommandRejectedError(command, before, feedback)
         self._commands.append(command)
         self._state = ProofState(before.theorem, goals, before.context, before.revision + 1)
@@ -130,7 +130,7 @@ class FakeProverBackend(ProverBackend):
         temporary.write_text("\n".join(self._commands) + "\n", encoding="utf-8")
         temporary.replace(destination)
         assert self._state is not None
-        return SavedProofCertificate(self._state.theorem, destination, "fake-script", tuple(self._commands))
+        return SavedProofCertificate(self._state.theorem, destination, "stub-script", tuple(self._commands))
 
     async def close(self) -> None:
         self._state = None

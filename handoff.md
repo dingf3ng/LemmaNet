@@ -76,9 +76,9 @@ Status: complete.
 - Decide whether `save_proof` returns text, writes a path, or supports both through separate operations.
 - Decide cancellation and timeout behavior.
 - Define optional capabilities only where the three tools cannot share semantics.
-- Add backend contract tests using a deterministic fake backend.
+- Add backend contract tests using a deterministic stub backend.
 
-Stop when the interface, types, exceptions, fake backend, and contract tests agree. Run the new unit tests. Update the decisions and test record below, then commit. Suggested commit: `feat: define prover backend contract`.
+Stop when the interface, types, exceptions, stub backend, and contract tests agree. Run the new unit tests. Update the decisions and test record below, then commit. Suggested commit: `feat: define prover backend contract`.
 
 ### 2. Adapt the Rocq backend
 
@@ -160,6 +160,7 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-16: Keep deterministic NTP4VC migration coverage as the default. Add a separately gated live test that permits one explicitly authorized model request, limits the agent to one step, asserts exactly one API call, replays the certificate with `coqc`, and preserves the benchmark source.
 - 2026-08-16: Restore detailed CLI startup and completion diagnostics, including backend configuration, policy toggles, token counts, cache hit rate, and estimated cost. Never log the API key. Emit final statistics from `finally` so success, failure, and cancellation have the same accounting and cleanup path.
 - 2026-08-16: Configure `NUS-Program-Verification/LemmaNet` as the `upstream` Git remote and merge upstream `main` at `b9aff7b`. Preserve the typed backend boundary: translate the incoming goal cache, desynchronization handling, path validation, defensive CoqPyt parsing, interactive reporting, and helper-lemma lifecycle instead of restoring `CoqInterface`. Keep CoqPyt pinned to v1.1.0 and record the imported downstream patches as local vendoring revision `1.1.0+lemmanet.2`.
+- 2026-08-17: Keep the deterministic backend test double, name it `StubProverBackend`, and locate it under `proof-search/tests`. It is shared test infrastructure for contract and agent-policy tests, not a runtime backend or compatibility entry point.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -214,6 +215,10 @@ No implementation tests run for Milestone 0; it changes documentation only.
 2026-08-16 upstream sync: real backend contract and existing migrated agent workflow — 2 passed in 189.33s; certificate replay passed.
 
 2026-08-16 upstream sync: deterministic NTP4VC `func_literals_Top_g4.g4` agent smoke — 1 passed in 12.67s with no model request; source preservation and library mappings passed.
+
+2026-08-17: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_prover_backend_contract.py proof-search/tests/test_proof_controller_backend.py proof-search/tests/test_context_search.py proof-search/tests/test_cli_backend.py` — 32 passed in 3.32s after moving and renaming the deterministic backend stub and covering its unknown-theorem error.
+
+2026-08-17: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 58 passed, 36 deselected in 3.37s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
 
 For later milestones, record the date, container command, result, and relevant skipped tests.
 

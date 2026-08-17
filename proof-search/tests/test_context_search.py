@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 from agent.context_search import ContextSearch, ResultReducer
-from backend.fake_backend import FakeProverBackend
+from tests.stub_backend import StubProverBackend
 from backend.prover_backend import SourceLocation, TheoremIdentity
 
 
@@ -13,9 +13,9 @@ def run(coroutine):
 
 
 def open_backend(tmp_path: Path):
-    source = tmp_path / "demo.fake"
+    source = tmp_path / "demo.stub"
     source.write_text("demo", encoding="utf-8")
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     theorem = TheoremIdentity(
         SourceLocation(source, tmp_path), "demo_theorem"
     )

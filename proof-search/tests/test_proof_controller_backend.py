@@ -9,7 +9,7 @@ import pytest
 from agent.context_search import ContextSearch
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController
-from backend.fake_backend import FakeProverBackend
+from tests.stub_backend import StubProverBackend
 from backend.prover_backend import HelperLemmaSpec, SourceLocation, TheoremIdentity
 
 
@@ -85,13 +85,13 @@ class DeterministicContextManager:
 
 
 def theorem(tmp_path: Path) -> TheoremIdentity:
-    source = tmp_path / "demo.fake"
+    source = tmp_path / "demo.stub"
     source.write_text("demo theorem source", encoding="utf-8")
     return TheoremIdentity(SourceLocation(source, tmp_path), "demo_theorem")
 
 
 def make_controller(tmp_path, decisions):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     identity = theorem(tmp_path)
     initial_state = run(backend.open(identity))
     context = DeterministicContextManager(backend, initial_state, decisions)
@@ -116,7 +116,7 @@ def tactic(command):
 
 def test_controller_construction_requires_backend(tmp_path):
     identity = theorem(tmp_path)
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     state = run(backend.open(identity))
     context = DeterministicContextManager(backend, state, [])
 
@@ -204,7 +204,7 @@ def test_controller_saves_certificate_only_to_explicit_target(tmp_path):
 
 
 def test_context_search_uses_backend_query(tmp_path):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     run(backend.open(theorem(tmp_path)))
     search = ContextSearch(backend)
 

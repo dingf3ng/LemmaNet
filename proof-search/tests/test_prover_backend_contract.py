@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from backend.fake_backend import FakeProverBackend, InvalidCheckpointError
+from tests.stub_backend import StubProverBackend, InvalidCheckpointError
 from backend.prover_backend import (
     CommandKind, CommandRejectedError, HelperLemmaSpec,
-    InvalidLifecycleError, LifecycleState, SourceLocation, TheoremIdentity,
+    InvalidLifecycleError, LifecycleState, ProverBackendError, SourceLocation, TheoremIdentity,
 )
 
 
@@ -18,11 +18,11 @@ def run(coroutine):
 
 @pytest.fixture
 def theorem(tmp_path: Path) -> TheoremIdentity:
-    return TheoremIdentity(SourceLocation(tmp_path / "demo.fake", tmp_path), "demo_theorem")
+    return TheoremIdentity(SourceLocation(tmp_path / "demo.stub", tmp_path), "demo_theorem")
 
 
 def test_open_named_theorem_exposes_context_and_goal(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     state = run(backend.open(theorem))
     assert state.theorem == theorem
     assert state.goals[0].conclusion == "P /\\ Q -> Q /\\ P"
@@ -30,8 +30,17 @@ def test_open_named_theorem_exposes_context_and_goal(theorem):
     assert backend.lifecycle is LifecycleState.OPEN
 
 
+def test_open_rejects_unknown_theorem_with_backend_error(theorem):
+    backend = StubProverBackend()
+    unknown = TheoremIdentity(theorem.source, "unknown_theorem")
+
+    with pytest.raises(ProverBackendError, match="unknown theorem"):
+        run(backend.open(unknown))
+    assert backend.lifecycle is LifecycleState.CREATED
+
+
 def test_native_command_policy_is_exposed_by_backend():
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     commands = backend.helper_lemma_commands(HelperLemmaSpec("Hcomm", "P /\\ Q"))
 
     assert commands.declaration == "assert (Hcomm: P /\\ Q)"
@@ -42,7 +51,7 @@ def test_native_command_policy_is_exposed_by_backend():
 
 
 def test_successful_tactic_and_rejection_is_atomic(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     run(backend.open(theorem))
     result = run(backend.apply("intro H."))
     assert result.state.revision == 1
@@ -54,7 +63,7 @@ def test_successful_tactic_and_rejection_is_atomic(theorem):
 
 
 def test_tactic_can_produce_multiple_subgoals(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     run(backend.open(theorem))
     run(backend.apply("intro H."))
     state = run(backend.apply("split.")).state
@@ -62,7 +71,7 @@ def test_tactic_can_produce_multiple_subgoals(theorem):
 
 
 def test_checkpoint_and_rollback(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     run(backend.open(theorem))
     run(backend.apply("intro H."))
     checkpoint = run(backend.checkpoint())
@@ -70,14 +79,14 @@ def test_checkpoint_and_rollback(theorem):
     restored = run(backend.rollback(checkpoint))
     assert restored.revision == 1
     assert [goal.conclusion for goal in restored.goals] == ["Q /\\ P"]
-    foreign = FakeProverBackend()
+    foreign = StubProverBackend()
     run(foreign.open(theorem))
     with pytest.raises(InvalidCheckpointError):
         run(foreign.rollback(checkpoint))
 
 
 def test_context_query_preserves_state(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     before = run(backend.open(theorem))
     result = run(backend.query("Check and_comm."))
     assert result.output.startswith("and_comm :")
@@ -91,7 +100,7 @@ def complete(backend, theorem):
 
 
 def test_completion_is_part_of_proof_state(theorem):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     complete(backend, theorem)
     assert run(backend.state()).is_complete
     assert backend.lifecycle is LifecycleState.COMPLETE
@@ -100,7 +109,7 @@ def test_completion_is_part_of_proof_state(theorem):
 
 
 def test_certificate_saving_and_overwrite(theorem, tmp_path):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     complete(backend, theorem)
     destination = tmp_path / "demo.proof"
     certificate = run(backend.save_proof(destination))
@@ -113,7 +122,7 @@ def test_certificate_saving_and_overwrite(theorem, tmp_path):
 
 
 def test_invalid_lifecycle_calls_and_cleanup(theorem, tmp_path):
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
     for operation in (
         backend.state, backend.checkpoint,
         lambda: backend.query("Check and_comm."),
@@ -133,7 +142,7 @@ def test_invalid_lifecycle_calls_and_cleanup(theorem, tmp_path):
 
 
 def test_context_manager_closes_after_failure():
-    backend = FakeProverBackend()
+    backend = StubProverBackend()
 
     async def use_backend():
         with pytest.raises(RuntimeError):
