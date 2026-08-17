@@ -108,14 +108,22 @@ Stop when the existing Rocq workflow uses the common interface end to end. Recor
 
 ### 4. Add Lean
 
-Status: not started.
+Status: complete.
 
-- Pin and document the Lean and LeanITP versions used by NTP4VC.
-- Implement `LeanITPBackend` and its protocol parser.
+- Pin and document the Lean and REPL versions used by NTP4VC.
+- Implement `LeanReplBackend` and its protocol parser.
 - Add parser unit tests, contract tests, and a minimal Lean integration fixture.
 - Document unsupported queries or lifecycle differences explicitly.
 
 Stop when the contract suite and minimal Lean proof pass in a fresh container. Update setup and test records, then commit. Suggested commit: `feat: add LeanITP prover backend`.
+
+#### Lean lifecycle differences from Rocq
+
+- There is no native abort command in Lean tactic mode, so `classify_command` never returns `ABORT`. The agent stops through its attempt limits instead.
+- `sorry` closes all goals in the REPL's report while marking the proof unsound. The backend rejects any command that leaves a `sorry` so that `ProofState.is_complete` keeps meaning "proved".
+- Queries take two native forms. A command starting with `#` runs against the file's environment; anything else runs as a tactic against the current proof state and its resulting state is discarded. Both leave the proof unchanged because Lean proof states are immutable.
+- Helper scopes need Mathlib: the declaration is `have name : statement` and the close command is `guard_goal_nums N`, where `N` is the goal count recorded when the scope was opened.
+- Opening a theorem elaborates the whole file, including its imports. This is the Lean equivalent of the CoqPyt cold start and costs far more than any single tactic, so `open` has its own timeout.
 
 ### 5. Add Isabelle
 
@@ -161,6 +169,13 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-16: Restore detailed CLI startup and completion diagnostics, including backend configuration, policy toggles, token counts, cache hit rate, and estimated cost. Never log the API key. Emit final statistics from `finally` so success, failure, and cancellation have the same accounting and cleanup path.
 - 2026-08-16: Configure `NUS-Program-Verification/LemmaNet` as the `upstream` Git remote and merge upstream `main` at `b9aff7b`. Preserve the typed backend boundary: translate the incoming goal cache, desynchronization handling, path validation, defensive CoqPyt parsing, interactive reporting, and helper-lemma lifecycle instead of restoring `CoqInterface`. Keep CoqPyt pinned to v1.1.0 and record the imported downstream patches as local vendoring revision `1.1.0+lemmanet.2`.
 - 2026-08-17: Keep the deterministic backend test double, name it `StubProverBackend`, and locate it under `proof-search/tests`. It is shared test infrastructure for contract and agent-policy tests, not a runtime backend or compatibility entry point.
+
+- 2026-08-17: The NTP4VC checkout used for this work is the external `/workspace/NTP4VC`, not the repository's `benchmarks/` submodules. The Lean and Isabelle obligations, the built Why3 Lean library, and the `NTP4Verif` Isabelle session all come from there.
+- 2026-08-17: `LeanITP` named in the original plan does not exist, and NTP4VC drives Lean only through `lake build` for syntax checking. Use `leanprover-community/repl` at `bump_to_v4.21.0` (`b4967b3`) instead, which matches NTP4VC's pinned `leanprover/lean4:v4.21.0` toolchain and whose immutable `proofState` identifiers map onto the existing opaque-checkpoint contract. Affected files: `proof-search/backend/lean_*.py`.
+- 2026-08-17: Pin the Lean REPL and the Isabelle REPL components externally through `scripts/provers/` rather than vendoring them as CoqPyt is. Both are built artifacts rather than importable Python, so a pinned commit plus a build script is the reproducible form. Record every pin in `scripts/provers/PINS.toml`.
+- 2026-08-17: The Lean backend rejects any command that leaves a `sorry`. The REPL reports a sorried state as having no open goals, so without this guard `ProofState.is_complete` would report an unsound proof as proved.
+- 2026-08-17: Lean context queries accept both environment commands and tactic-level searches. Tactic queries run against the current proof state and their resulting state is discarded, which is safe only because Lean proof states are immutable.
+- 2026-08-17: A Lean REPL request that times out leaves an unread answer in the stream. `LeanReplSession` marks itself desynchronized and the backend closes it, rather than returning a stale answer to a later caller.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -220,11 +235,17 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-17: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 58 passed, 36 deselected in 3.37s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
 
+2026-08-17 Lean: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_protocol_unit.py proof-search/tests/test_lean_backend_unit.py` — 31 passed in 0.17s with no Lean toolchain involved.
+
+2026-08-17 Lean: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend.py` — 3 passed in 141.55s against Lean 4.21.0 and Mathlib from `/workspace/NTP4VC/data/why3`. The run covered open, rejection atomicity, the `sorry` guard, branching, checkpoint and rollback, both query forms, a helper scope, completion, and certificate saving; the saved certificate replayed with `lake env lean`, and the fixture source was unchanged.
+
+2026-08-17 Lean: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 90 passed, 39 deselected in 3.61s. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
-- Last completed milestone: 3, proof agent migration to the typed asynchronous backend.
+- Last completed milestone: 4, the Lean REPL backend.
 - Milestone 3 commits:
   - `f8bc4b889396ece605a4d232ca7853f55bd7cefd` — separate the Rocq session, add the backend factory, preserve Dune basenames and mappings, and stabilize cache identity;
   - `2d9080b96a85ff778373fa115342262c1efba694` — run proof control and context search through `ProverBackend`;
@@ -241,5 +262,16 @@ For later milestones, record the date, container command, result, and relevant s
   - The first use of a new CoqPyt version/project identity remains slow because CoqPyt parses and serializes the imported Why3/Rocq context. The measured cold NTP4VC run took 453.85 seconds; the immediate warm repeat took 10.96 seconds. Random private paths no longer cause repeated misses.
   - NTP4VC startup depends on prebuilt Why3/Rocq artifacts and exact library mappings. A CoqPyt version change, source/import change, library-mapping change, or `_CoqProject` option change intentionally creates a new identity and pays the cold cost.
   - The live smoke used one request and a deliberately trivial `True` theorem. It proves the end-to-end model/backend/certificate path, not model effectiveness on representative NTP4VC obligations.
-- Exact Milestone 4 task: determine and pin the Lean and LeanITP versions used by NTP4VC in the development container; implement `LeanITPBackend` behind the existing contract with typed state/error mapping and explicit lifecycle cleanup; add parser unit tests, the common contract tests, and one minimal real Lean integration fixture; document unsupported queries or lifecycle differences. Do not add Isabelle or move proof policy into the adapter.
+- Milestone 4 commits:
+  - `c8412b8` — parse the Lean 4 REPL protocol;
+  - `9d4c17a` — add the Lean REPL prover backend;
+  - `26030d2` — select the Lean backend from configuration and the CLI; and
+  - `67e1368` — pin and install the Lean REPL toolchain.
+- Lean setup: run `scripts/provers/setup_lean_repl.sh` and export the printed path as `LEAN_REPL_PATH`, or set `lean.repl_path`. Point `lean.project_root` (or `--lean-project`, or `LEAN_PROJECT_ROOT`) at `/workspace/NTP4VC/data/why3`, which supplies Mathlib and the generated Why3 library.
+- Known Lean risks:
+  - Only 2 of the 71 generated `Why3` Lean modules and 2 VC modules are built in the current container, so most NTP4VC Lean obligations cannot be opened until `lake build` is run for them. The integration fixture avoids this by importing only `Mathlib.Tactic`.
+  - Elaborating imports dominates `open`: `import Mathlib.Tactic` took about 12 seconds and `import Why3.Base` about 90 seconds. This cost is paid once per session, not per tactic.
+  - Helper scopes and the default `aesop` automation require Mathlib. A Lean project without Mathlib can prove goals but cannot open helper scopes.
+- Exact Milestone 5 task: pin and document the Isabelle and IsaREPL versions used by NTP4VC; implement `IsaREPLBackend` and its protocol parser; add parser unit tests, contract tests, and a minimal Isabelle integration fixture; verify process cleanup and recovery after malformed or rejected commands.
+- Milestone 5 setup status: `IsaREPL==0.14.1` is installed and the four Isabelle components (`Performant_Isabelle_ML`, `Isabelle_RPC`, `auto_sledgehammer`, `Isa-REPL`, all on their `Isabelle2025-2` branches) are cloned under `~/.lemmanet/provers` and registered. Building `Isa_REPL` currently fails: `Performant_Isabelle_ML/library/hash_table.ML` uses 32-bit word constants that overflow on Isabelle's default `x86_64_32` Poly/ML platform. Setting `ML_PLATFORM` in the process environment has no effect; it has to be set in `$ISABELLE_HOME_USER/etc/settings`, which invalidates the existing `HOL-Library` and `NTP4Verif` heaps and requires rebuilding them.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
