@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
 from .coqpyt_backend import CoqLibraryPath, CoqPytBackend
+from .lean_backend import LeanReplBackend
 from .prover_backend import ProverBackend
 
 
@@ -13,23 +14,16 @@ class UnknownBackendError(ValueError):
     """Raised when configuration names an unavailable backend."""
 
 
-SUPPORTED_BACKENDS = ("rocq",)
+SUPPORTED_BACKENDS = ("rocq", "lean")
 
 
-def create_backend(
-    name: str,
+def _rocq_backend(
     *,
-    timeout: int = 10,
-    library_paths: Iterable[Mapping[str, str]] = (),
-    coqproject_extra_options: Iterable[str] = (),
-    workspace: Path | None = None,
+    timeout: int,
+    library_paths: Iterable[Mapping[str, str]],
+    coqproject_extra_options: Iterable[str],
+    workspace: Path | None,
 ) -> ProverBackend:
-    """Create a configured backend without opening a prover session."""
-    normalized = name.strip().lower()
-    if normalized != "rocq":
-        raise UnknownBackendError(
-            f"unsupported backend {name!r}; available: {', '.join(SUPPORTED_BACKENDS)}"
-        )
     base = workspace.resolve() if workspace is not None else Path.cwd()
     mappings = []
     for item in library_paths:
@@ -41,4 +35,42 @@ def create_backend(
         timeout=timeout,
         library_paths=mappings,
         coqproject_extra_options=coqproject_extra_options,
+    )
+
+
+def _lean_backend(*, timeout: int, options: Mapping[str, Any]) -> ProverBackend:
+    repl_path = options.get("repl_path")
+    project_root = options.get("project_root")
+    return LeanReplBackend(
+        repl_path=Path(repl_path) if repl_path else None,
+        project_root=Path(project_root) if project_root else None,
+        timeout=timeout,
+        open_timeout=options.get("open_timeout"),
+        automation=options.get("automation", "aesop"),
+        use_lake=bool(options.get("use_lake", True)),
+    )
+
+
+def create_backend(
+    name: str,
+    *,
+    timeout: int = 10,
+    library_paths: Iterable[Mapping[str, str]] = (),
+    coqproject_extra_options: Iterable[str] = (),
+    workspace: Path | None = None,
+    options: Mapping[str, Any] | None = None,
+) -> ProverBackend:
+    """Create a configured backend without opening a prover session."""
+    normalized = name.strip().lower()
+    if normalized == "rocq":
+        return _rocq_backend(
+            timeout=timeout,
+            library_paths=library_paths,
+            coqproject_extra_options=coqproject_extra_options,
+            workspace=workspace,
+        )
+    if normalized == "lean":
+        return _lean_backend(timeout=timeout, options=options or {})
+    raise UnknownBackendError(
+        f"unsupported backend {name!r}; available: {', '.join(SUPPORTED_BACKENDS)}"
     )

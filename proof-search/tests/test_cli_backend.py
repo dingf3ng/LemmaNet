@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 
 import main
 from backend.coqpyt_backend import CoqPytBackend
+from backend.lean_backend import LeanReplBackend
 from backend.factory import UnknownBackendError, create_backend
 from tests.stub_backend import StubProverBackend
 from backend.prover_backend import LifecycleState
@@ -26,6 +28,8 @@ def make_args(source: Path):
         backend=None,
         library_path=None,
         coqproject_option=None,
+        lean_repl=None,
+        lean_project=None,
         workspace=None,
         plan=None,
         local_session_caching=False,
@@ -78,10 +82,67 @@ def test_factory_keeps_rocq_as_default_and_forwards_project_options(tmp_path):
     assert backend._coqproject_extra_options == ("-arg -w",)
 
 
-@pytest.mark.parametrize("name", ["lean", "isabelle", "unknown"])
+@pytest.mark.parametrize("name", ["isabelle", "unknown"])
 def test_factory_rejects_unimplemented_backends(name):
     with pytest.raises(UnknownBackendError):
         create_backend(name)
+
+
+def test_factory_builds_lean_from_backend_options(tmp_path):
+    repl = tmp_path / "repl"
+    repl.write_text("", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    backend = create_backend(
+        "lean",
+        timeout=45,
+        options={
+            "repl_path": str(repl),
+            "project_root": str(project),
+            "open_timeout": 600,
+            "automation": "simp_all",
+        },
+    )
+    assert isinstance(backend, LeanReplBackend)
+    assert backend._repl_path == repl
+    assert backend._project_root == project
+    assert backend._timeout == 45
+    assert backend._open_timeout == 600
+    assert backend.automation_command() == "simp_all"
+
+
+def test_cli_selects_the_lean_project_as_the_workspace(tmp_path):
+    source = tmp_path / "demo.lean"
+    source.write_text(
+        "theorem demo_theorem : True\n  := sorry\n", encoding="utf-8"
+    )
+    project = tmp_path / "lake_project"
+    project.mkdir()
+    args = make_args(source)
+    args.backend = "lean"
+    args.lean_project = project
+    config = ProofAgentConfig.default()
+    captured = {}
+
+    backend = StubProverBackend()
+
+    def builder(name, **kwargs):
+        captured.update(name=name, **kwargs)
+        return backend
+
+    components = run(
+        main.initialize_components(
+            args, config, SimpleNamespace(info=lambda *_args: None),
+            backend_builder=builder,
+            context_manager_factory=ContextDouble,
+        )
+    )
+    assert captured["name"] == "lean"
+    assert captured["workspace"] == project.resolve()
+    assert captured["options"]["project_root"] == project
+    run(main.cleanup_components(
+        components, SimpleNamespace(warning=lambda *_args: None)
+    ))
 
 
 def test_initialize_and_cleanup_use_selected_backend(tmp_path):
@@ -139,10 +200,10 @@ def test_partial_construction_failure_closes_backend(tmp_path):
 
 
 def test_cli_exposes_only_implemented_backend_choices():
-    parser_result = main.parse_arguments(["demo.v", "--backend", "rocq"])
-    assert parser_result.backend == "rocq"
+    assert main.parse_arguments(["demo.v", "--backend", "rocq"]).backend == "rocq"
+    assert main.parse_arguments(["demo.lean", "--backend", "lean"]).backend == "lean"
     with pytest.raises(SystemExit):
-        main.parse_arguments(["demo.v", "--backend", "lean"])
+        main.parse_arguments(["demo.thy", "--backend", "isabelle"])
 
 
 def test_cancellation_releases_backend(tmp_path, monkeypatch):

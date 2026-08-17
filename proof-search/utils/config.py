@@ -36,6 +36,15 @@ class InteractiveConfig:
     enabled: bool = False
 
 @dataclass
+class LeanConfig:
+    """Configuration for the Lean 4 REPL backend."""
+    repl_path: Optional[str] = None      # defaults to LEAN_REPL_PATH
+    project_root: Optional[str] = None   # lake project supplying Mathlib
+    use_lake: bool = True
+    open_timeout: Optional[int] = None   # elaborating imports is far slower
+    automation: Optional[str] = "aesop"
+
+@dataclass
 class BackendConfig:
     """Selected prover backend."""
     name: str = "rocq"
@@ -48,6 +57,7 @@ class ProofAgentConfig:
     """Main configuration for the proof agent."""
     llm: LLMConfig
     coq: CoqConfig
+    lean: LeanConfig = field(default_factory=LeanConfig)
     backend: BackendConfig = field(default_factory=BackendConfig)
     interactive: InteractiveConfig = field(default_factory=InteractiveConfig)
 
@@ -91,6 +101,7 @@ class ProofAgentConfig:
         return cls(
             llm=LLMConfig(**llm_config),
             coq=CoqConfig(**config_dict.get('coq', {})),
+            lean=LeanConfig(**config_dict.get('lean', {})),
             backend=BackendConfig(**config_dict.get('backend', {})),
             interactive=InteractiveConfig(**config_dict.get('interactive', {})),
             log_level=config_dict.get("log_level", "INFO"),
@@ -150,6 +161,7 @@ class ProofAgentConfig:
         config_dict = {
             'llm': asdict(self.llm),
             'coq': asdict(self.coq),
+            'lean': asdict(self.lean),
             'backend': asdict(self.backend),
             'enable_rollback': self.enable_rollback,
             'log_level': self.log_level,
@@ -164,7 +176,7 @@ class ProofAgentConfig:
         """Update configuration from dictionary."""
         for key, value in updates.items():
             if hasattr(self, key):
-                if key in ['llm', 'coq', 'backend']:
+                if key in ['llm', 'coq', 'lean', 'backend']:
                     # Update nested config objects
                     config_obj = getattr(self, key)
                     for sub_key, sub_value in value.items():

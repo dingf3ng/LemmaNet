@@ -17,6 +17,7 @@ from agent.context_manager import ContextManager
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController, render_goals, render_hypotheses
 from backend.coqpyt_backend import discover_theorem_name
+from backend.lean_protocol import discover_theorem_name as discover_lean_theorem_name
 from backend.factory import SUPPORTED_BACKENDS, create_backend
 from backend.prover_backend import (
     ProverBackend,
@@ -47,6 +48,16 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         metavar=("PATH", "NAME"),
     )
     parser.add_argument("--coqproject-option", action="append")
+    parser.add_argument(
+        "--lean-repl",
+        type=Path,
+        help="Path to the Lean REPL executable (default: $LEAN_REPL_PATH)",
+    )
+    parser.add_argument(
+        "--lean-project",
+        type=Path,
+        help="Lake project supplying Lean's search path and Mathlib",
+    )
     parser.add_argument("--workspace")
     parser.add_argument("--local-session-caching", action="store_true")
     parser.add_argument("--interactive", "-i", action="store_true")
@@ -108,6 +119,21 @@ def _configured_options(
     ]
 
 
+def _backend_options(
+    args: argparse.Namespace, config: ProofAgentConfig, backend_name: str
+) -> dict[str, Any]:
+    """Collect the options that only one backend understands."""
+    if backend_name != "lean":
+        return {}
+    return {
+        "repl_path": args.lean_repl or config.lean.repl_path,
+        "project_root": args.lean_project or config.lean.project_root,
+        "use_lake": config.lean.use_lake,
+        "open_timeout": config.lean.open_timeout,
+        "automation": config.lean.automation,
+    }
+
+
 def _theorem_name(
     backend_name: str, source: Path, requested: str | None
 ) -> str:
@@ -115,6 +141,8 @@ def _theorem_name(
         return requested
     if backend_name == "rocq":
         return discover_theorem_name(source)
+    if backend_name == "lean":
+        return discover_lean_theorem_name(source.read_text(encoding="utf-8"))
     raise ValueError(f"--theorem is required for backend {backend_name}")
 
 
@@ -128,16 +156,24 @@ async def initialize_components(
 ) -> Dict[str, Any]:
     """Construct and open all components, closing on partial failure."""
     source = Path(args.proof_file).resolve()
-    workspace = Path(
-        args.workspace or config.coq.workspace or source.parent
-    ).resolve()
     backend_name = args.backend or config.backend.name
+    # Lean resolves imports through a lake project rather than the source's
+    # own directory, so its workspace is that project.
+    default_workspace = (
+        args.lean_project or config.lean.project_root or source.parent
+        if backend_name == "lean"
+        else source.parent
+    )
+    workspace = Path(
+        args.workspace or config.coq.workspace or default_workspace
+    ).resolve()
     backend = backend_builder(
         backend_name,
         timeout=config.coq.timeout,
         library_paths=_configured_library_paths(args, config),
         coqproject_extra_options=_configured_options(args, config),
         workspace=workspace,
+        options=_backend_options(args, config, backend_name),
     )
     try:
         theorem_name = _theorem_name(backend_name, source, args.theorem)
