@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import re
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -31,6 +32,62 @@ from .prover_backend import (
 )
 
 logger = setup_logger("IsabelleBackend")
+
+
+class _ProverLoop:
+    """A dedicated event loop for every Isabelle session in this process.
+
+    `isabelle_mcp` is natively asynchronous and keeps module-level state: its
+    client binds a subprocess transport, a reader task, and locks to whichever
+    loop created them, and `evaluation.evaluate_to` guards one in-flight
+    evaluation per process behind a module-level `asyncio.Lock`.
+
+    Running every session on one private loop keeps that state coherent and,
+    more importantly, keeps it out of the caller's way. Callers await these
+    operations from their own loop exactly as they do for the Rocq and Lean
+    backends, and may use a fresh loop per call if they wish.
+    """
+
+    _guard = threading.Lock()
+    _loop: asyncio.AbstractEventLoop | None = None
+    _thread: threading.Thread | None = None
+    _evaluation: asyncio.Lock | None = None
+
+    @classmethod
+    def _ensure(cls) -> asyncio.AbstractEventLoop:
+        with cls._guard:
+            if cls._loop is None:
+                cls._loop = asyncio.new_event_loop()
+                cls._thread = threading.Thread(
+                    target=cls._loop.run_forever,
+                    name="lemmanet-isabelle",
+                    daemon=True,
+                )
+                cls._thread.start()
+                cls._evaluation = asyncio.Lock()
+            return cls._loop
+
+    @classmethod
+    async def run(cls, coroutine, *, exclusive: bool = False):
+        """Await a coroutine on the prover loop from any caller loop.
+
+        `exclusive` serializes whole evaluations, which the one-in-flight
+        evaluation state in `isabelle_mcp` requires when more than one session
+        is live in the same process.
+        """
+        loop = cls._ensure()
+
+        async def body():
+            if not exclusive:
+                return await coroutine
+            assert cls._evaluation is not None
+            async with cls._evaluation:
+                return await coroutine
+
+        return await asyncio.wrap_future(
+            asyncio.run_coroutine_threadsafe(body(), loop)
+        )
+
 
 _DEFAULT_LOGIC = "HOL"
 _DEFAULT_AUTOMATION = "apply auto"
@@ -50,15 +107,16 @@ class IsabelleBackend(ProverBackend):
     logic and session directories, so the copy does not have to live beside the
     original.
 
-    Two constraints come from the underlying client and are not hidden here:
+    Callers drive this exactly as they drive the Rocq and Lean backends: any
+    event loop, a fresh loop per call, and several sessions live at once are
+    all fine. The asynchronous client underneath is loop-bound and keeps one
+    evaluation state per process, so every session runs on one private loop
+    (see `_ProverLoop`) and evaluations are serialized there.
 
-    - a session belongs to the event loop that opened it, because the client's
-      subprocess transport, reader task, and locks are created there. Drive one
-      backend from one `asyncio.run`, as the CLI does; a session cannot be
-      opened in one loop and used in another;
-    - `isabelle_mcp` keeps one evaluation state per process, so two sessions
-      that are live at the same time contend for it. Use one backend at a time
-      in a process.
+    Two consequences are worth knowing, neither of which changes the contract:
+    two Isabelle sessions in one process evaluate one after another rather than
+    in parallel, and each session is a full Isabelle process needing roughly
+    2 GB of memory.
     """
 
     _capabilities = BackendCapabilities()
@@ -145,8 +203,7 @@ class IsabelleBackend(ProverBackend):
         client = self._build_client()
         self._client = client
         try:
-            await client.start()
-            await client.initialize()
+            await _ProverLoop.run(self._start(client))
             self._session_token = object()
             self._lifecycle = LifecycleState.OPEN
             self._goals, _ = await self._evaluate((), 0)
@@ -162,6 +219,21 @@ class IsabelleBackend(ProverBackend):
         except BaseException:
             await self.close()
             raise
+
+    @staticmethod
+    async def _start(client: Any) -> None:
+        await client.start()
+        await client.initialize()
+
+    @staticmethod
+    async def _stop(client: Any) -> None:
+        try:
+            await asyncio.wait_for(client.shutdown(), 30)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            # A prover that will not shut down cleanly is killed instead.
+            kill = getattr(client, "kill", None)
+            if kill is not None:
+                kill()
 
     def _write_working_copy(self, commands: Sequence[str]) -> int:
         assert self._working_text is not None and self._region is not None
@@ -180,6 +252,13 @@ class IsabelleBackend(ProverBackend):
         This does not change the backend's own state, so a caller can evaluate
         a candidate proof and discard the result.
         """
+        return await _ProverLoop.run(
+            self._evaluate_on_loop(commands, revision), exclusive=True
+        )
+
+    async def _evaluate_on_loop(
+        self, commands: Sequence[str], revision: int
+    ) -> tuple[tuple[Goal, ...], tuple[ProverFeedback, ...]]:
         from isabelle_mcp.evaluation import evaluate_to, sync_file_locked
         from isabelle_mcp.tools.goal import goal as goal_tool
         from isabelle_mcp.utils import MCPLine
@@ -329,6 +408,13 @@ class IsabelleBackend(ProverBackend):
             raise CommandRejectedError(command, before, (
                 ProverFeedback("empty query", FeedbackSeverity.ERROR),
             ))
+        return await _ProverLoop.run(
+            self._query_on_loop(command, stripped, before), exclusive=True
+        )
+
+    async def _query_on_loop(
+        self, command: str, stripped: str, before: ProofState
+    ) -> QueryResult:
         from isabelle_mcp.evaluation import evaluate_to, sync_file_locked
         from isabelle_mcp.tools.command_output import command_output
         from isabelle_mcp.utils import MCPLine
@@ -347,8 +433,9 @@ class IsabelleBackend(ProverBackend):
                 command_output(self._client, path, MCPLine(last_line)), self._timeout
             )
         finally:
-            # Remove the query from the working copy whatever happened.
-            await self._evaluate(self._commands, self._revision)
+            # Remove the query from the working copy whatever happened. This is
+            # the on-loop form: the exclusive lock is already held here.
+            await self._evaluate_on_loop(self._commands, self._revision)
         messages = getattr(result, "messages", ()) or ()
         output = "\n".join(
             getattr(message, "message", "") for message in messages
@@ -401,12 +488,6 @@ class IsabelleBackend(ProverBackend):
         self._session_token = None
         self._lifecycle = LifecycleState.CLOSED
         if client is not None:
-            try:
-                await asyncio.wait_for(client.shutdown(), 30)
-            except (asyncio.TimeoutError, Exception):  # noqa: BLE001
-                # A prover that will not shut down cleanly is killed instead.
-                kill = getattr(client, "kill", None)
-                if kill is not None:
-                    kill()
+            await _ProverLoop.run(self._stop(client))
         if temporary_directory is not None:
             temporary_directory.cleanup()
