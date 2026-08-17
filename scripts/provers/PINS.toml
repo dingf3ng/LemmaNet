@@ -16,3 +16,15 @@ mathlib = "308445d7985027f538e281e18df29ca16ede2ba3"  # from data/why3/lake-mani
 repository = "https://github.com/leanprover-community/repl"
 branch = "bump_to_v4.21.0"
 commit = "b4967b310e5f776a73e992f936224f9e4028f0d7"
+
+[isabelle]
+version = "Isabelle2025-2"
+# The NTP4Verif session, which NTP4VC's Isabelle obligations import, comes from
+# the external NTP4VC checkout registered as an Isabelle component.
+
+# Isabelle-MCP rather than IsaREPL: IsaREPL requires an Isabelle patched to
+# export Thy_Info.register_thy, while Isabelle-MCP ships a prebuilt
+# `isabelle mcp_server` component and invalidates no session heap.
+[isabelle.mcp]
+package = "isabelle-mcp==0.3.1"
+repository = "https://github.com/xqyww123/Isabelle-MCP"
