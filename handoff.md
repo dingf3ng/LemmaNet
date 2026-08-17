@@ -146,7 +146,7 @@ Stop when the contract suite and minimal Isabelle proof pass in a fresh containe
 
 ### 6. Validate NTP4VC
 
-Status: not started.
+Status: complete.
 
 - Select at least one small NTP4VC theorem per prover with known expected results.
 - Run each through the same agent entry point and backend selection path.
@@ -155,6 +155,89 @@ Status: not started.
 - Update user documentation only after the commands have been verified in the container.
 
 Stop when all three smoke tests are reproducible. Commit code and fixtures separately from large result data. Suggested commit: `test: validate prover backends on NTP4VC`.
+
+#### NTP4VC validation runs
+
+All three provers ran through `proof-search/main.py` with `--backend` selection, `--interactive`, and a scripted stdin, which drives the real controller and backend deterministically with zero model requests (each log ends with `API calls: 0`). Each script checked state rendering (`status`), a deliberately rejected command with unchanged state, an accepted command followed by `rollback`, a native context query (`search`), completion detection, and `--save-proof`. The shared configuration fixture is `proof-search/configs/ntp4vc_validation.json` (120 s prover timeout, relative `validation-output` directory, recording and history context off).
+
+The selected obligations, scripts, and replays, run from an empty working directory:
+
+- Rocq — `func_literals_Top_g4.g4 : True` (`data/why3/pearl/tests/func_literals_vcg/rocq/func_literals_Top_g4.v`):
+
+  ```
+  python3 /workspace/LemmaNet/proof-search/main.py \
+    /workspace/NTP4VC/data/why3/pearl/tests/func_literals_vcg/rocq/func_literals_Top_g4.v \
+    --theorem g4 --backend rocq \
+    --config /workspace/LemmaNet/proof-search/configs/ntp4vc_validation.json \
+    --library-path /workspace/NTP4VC/_build/default/generation/rocq/Why3 Why3 \
+    --library-path /workspace/NTP4VC/data/why3/pearl/tests/func_literals_vcg/rocq tests.func_literals_vcg \
+    --interactive --save-proof ./func_literals_Top_g4.v <<'EOF'
+  status
+  tactic bogus_tactic.
+  status
+  tactic pose proof I as HI.
+  rollback
+  search Search True.
+  tactic exact I.
+  EOF
+  ```
+
+  The certificate contains only `exact I.` and replays with `coqc -R …/Why3 Why3 -R …/rocq tests.func_literals_vcg func_literals_Top_g4.v` (one pre-existing `Zeuclid` deprecation warning, no errors).
+
+- Lean — `add_list_AddListImp_mainqtvc.main'vc : True` (`data/why3/pearl/add_list_vcg/lean/add_list_AddListImp_mainqtvc.lean`), one of the two generated VC modules already built in this container; it imports only the two built `Why3` modules (`Why3.Base`, `Why3.why3.Ref.Ref`) plus a built helper module:
+
+  ```
+  python3 /workspace/LemmaNet/proof-search/main.py \
+    /workspace/NTP4VC/data/why3/pearl/add_list_vcg/lean/add_list_AddListImp_mainqtvc.lean \
+    --theorem "main'vc" --backend lean \
+    --config /workspace/LemmaNet/proof-search/configs/ntp4vc_validation.json \
+    --lean-project /workspace/NTP4VC/data/why3 \
+    --lean-repl "$(scripts/provers/setup_lean_repl.sh | tail -1)" \
+    --interactive --save-proof ./add_list_AddListImp_mainqtvc.lean <<'EOF'
+  status
+  tactic bogus_tactic
+  status
+  tactic have h : True := trivial
+  rollback
+  search #check And.intro
+  tactic exact trivial
+  EOF
+  ```
+
+  The certificate replays with `lake env lean <saved file>` from `/workspace/NTP4VC/data/why3`.
+
+- Isabelle — `sorted_tail'vc` (`data/why3/pearl/huffman_with_two_queues_vcg/isabelle/huffman_with_two_queues_Top_sorted_tailqtvc.thy`), goal `sorted (drop 1 s)` under `sorted s`:
+
+  ```
+  python3 /workspace/LemmaNet/proof-search/main.py \
+    /workspace/NTP4VC/data/why3/pearl/huffman_with_two_queues_vcg/isabelle/huffman_with_two_queues_Top_sorted_tailqtvc.thy \
+    --theorem "sorted_tail'vc" --backend isabelle \
+    --config /workspace/LemmaNet/proof-search/configs/ntp4vc_validation.json \
+    --isabelle-logic NTP4Verif --isabelle-session-dir /workspace/NTP4VC \
+    --interactive --save-proof ./huffman_with_two_queues_Top_sorted_tailqtvc.thy <<'EOF'
+  status
+  tactic apply no_such_method
+  status
+  tactic apply (cases s)
+  rollback
+  search find_theorems "sorted_wrt _ (drop _ _)"
+  tactic apply (simp add: fact0)
+  EOF
+  ```
+
+  `apply (cases s)` demonstrated branching (two rendered goals) before the rollback; the query found `List.sorted_wrt_drop`, whose `[simp]` declaration is why `apply (simp add: fact0)` closes the goal. The certificate replays with zero errors through a fresh `IsabelleLSPClient` evaluation of the saved theory (logic `NTP4Verif`, session dir `/workspace/NTP4VC`).
+
+  All three benchmark sources kept their original `Admitted.`/`sorry` text after the runs.
+
+Tool versions: Rocq 9.0.0 (coq-lsp 0.2.3), Lean 4.21.0 (lake 5.0.0, REPL pin `b4967b3` at the path printed by `scripts/provers/setup_lean_repl.sh`), Isabelle2025-2 with isabelle-mcp 0.3.1, Python 3.12.3. Runtime: the Rocq open costs about 10 s against the warm CoqPyt cache (about 454 s cold); the Lean open costs about 18 s with the needed `.olean` files built; the Isabelle run costs about 2.5 min end to end, dominated by prover start and per-command re-evaluation, and needs about 2 GB.
+
+Reproducible failure found and fixed: rollback on NTP4VC Rocq obligations failed with "No 'Proof.' step found; cannot safely reset" because the generated files have no `Proof.` command; see the dated decision and `test_rollback_without_proof_marker`.
+
+#### Section 4 check of the backend API
+
+- Context awareness (paper §4.1): every backend exposes the Table 1 query surface through `ProverBackend.query`, and queries never advance the proof. Verified in the runs above with `Search True.` (Rocq), `#check And.intro` (Lean), and `find_theorems "sorted_wrt _ (drop _ _)"` (Isabelle); the Isabelle contract test additionally covers `thm`, `print_statement`, `term`, and `find_consts`. The decision of when to query stays in the agent: the chat session's tools are `plan`, `tactic`, `query`, `rollback`, and `helper_lemma`, and `ContextSearch` forwards a chosen query to the backend.
+- Proof tree awareness (paper §4.2): the backend reports open subgoals in `ProofState.goals` after every accepted command and completion as `ProofState.is_complete`; the tree itself lives in the agent's `ProofTree`, which attached, branched (two subgoal nodes under `apply (cases s)`), and pruned nodes on rollback identically over all three backends in the logs.
+- Context-assisted feedback handling (paper §4.3): a rejected command raises `CommandRejectedError` carrying the prover feedback with the state unchanged, which `ProofController` turns into a revision prompt (`_rejection_prompt`, `enable_error_feedback`); persistent errors past `max_errors` steer the model toward a context query, rollback, or new plan and add similar-history feedback (`_provide_history_feedback`); successful steps are recorded by `TacticHistoryManager` for on-the-fly learning, and the record is backend-independent — the Lean run loaded the two entries the Rocq run had just written.
 
 ## Decisions
 
@@ -191,6 +274,7 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-17: The backends must be interchangeable, so `IsabelleBackend` runs every session on a private event loop it owns rather than the caller's. The asynchronous client underneath binds its subprocess transport, reader task, and locks to the creating loop, and `isabelle_mcp.evaluation` guards one in-flight evaluation per process; absorbing both in the adapter keeps the contract identical to Rocq and Lean instead of pushing an event-loop rule onto callers. Affected files: `proof-search/backend/isabelle_backend.py`.
 - 2026-08-17: Add `proof-search/tests/test_backend_parity.py`, one contract scenario run against every implemented backend. `AGENTS.md` asks for contract tests that run against every implementation, and until now only the deterministic stub was covered; a shared scenario is what actually shows the three provers behave the same.
 - 2026-08-17: `query` accepts any native diagnostic command in every backend, not just theorem search. Table 1 of the paper gives Rocq five query commands, and the Isabelle and Lean backends expose the same breadth through their own syntax. Affected files: `proof-search/backend/isabelle_backend.py`, `proof-search/backend/lean_backend.py`.
+- 2026-08-17: Validate Milestone 6 through `main.py --interactive` with a scripted stdin rather than new test code. The interactive session drives the real CLI entry point, backend selection, `ProofController`, and state rendering deterministically with zero model requests, and the exact commands recorded in the milestone section reproduce the smoke tests by copy-paste. Affected files: `proof-search/configs/ntp4vc_validation.json`.
 - 2026-08-17: Rocq rollback's floor is the number of steps present when the file was loaded, not a literal `Proof.` marker. NTP4VC-generated obligations write `Theorem … .` directly followed by `Admitted.`, so requiring the marker made every rollback fail on them; the loaded step count protects the same source-owned steps and also covers `Proof with …` variants. Affected files: `proof-search/backend/coqpyt_session.py`, `proof-search/tests/test_coqpyt_backend.py`.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
@@ -271,11 +355,19 @@ No implementation tests run for Milestone 0; it changes documentation only.
 
 2026-08-17 Rocq rollback fix: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_coqpyt_backend.py::test_rollback_without_proof_marker` — 1 passed in 11.16s against Rocq 9.0.0. The fixture states the theorem and immediately writes `Admitted.` with no `Proof.` command, checkpoints, branches with `split.`, and rolls back. Before the fix the rollback failed with "No 'Proof.' step found; cannot safely reset", observed on the real NTP4VC obligation `func_literals_Top_g4.g4`.
 
+2026-08-17 NTP4VC validation: the three deterministic `main.py --interactive` commands recorded under Milestone 6 all exited 0 with `API calls: 0`. Each log shows the rendered state, the rejected command with an unchanged state, the accepted command and its rollback, the query output, completion, and the saved certificate. Replays passed: `coqc` (one pre-existing deprecation warning), `lake env lean` from `/workspace/NTP4VC/data/why3`, and a fresh `NTP4Verif` Isabelle evaluation with 0 errors. All three benchmark sources were byte-identical afterwards. Wall time: about 12 s for Rocq against the warm CoqPyt cache, about 20 s for Lean, about 2.5 min for Isabelle.
+
+2026-08-17: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 126 passed, 46 deselected in 7.84s after the rollback fix. The pre-existing `PytestReturnNotNoneWarning` in `test_get_similar_history.py` remains.
+
+2026-08-17 live, explicitly authorized by the user: `LEMMANET_RUN_LIVE_API=1 PYTHONPATH=proof-search pytest -q proof-search/tests/test_agent_ntp4vc_smoke.py::test_ntp4vc_g4_with_single_live_model_request` — 1 passed in 23.37s: exactly one model request, `exact I.`, `coqc` replay, source preserved. The credential was supplied only through the process environment.
+
+2026-08-17 live, explicitly authorized by the user: the same `main.py` commands as the deterministic Lean and Isabelle runs, but non-interactive with `--max-steps 6` and a real model (`openai/gpt-5.2-2025-12-11`). Both failed reproducibly with exit 1 after 25 API calls (about $0.06 each): the initial prompt contained "(current theorem not found)", the model issued Rocq-syntax queries (`Show.`, `Show Goal.`) that the Lean and Isabelle backends rejected, the consecutive rejections exhausted the context-query limit, and the run looped on `plan` calls until the step limit. The backends behaved per contract throughout: every rejection was atomic, feedback was returned, and the benchmark sources were unchanged. Root causes are agent-side and Rocq-specific prompting: the system prompt at `agent/context_manager.py:198` names Coq and `coq_version` regardless of backend, and `build_initial_prompt` extracts the theorem with `utils/coq_utils.py:extract_essential_proof_content`, which parses only Rocq syntax.
+
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
 ## Current handoff
 
-- Last completed milestone: 5, the Isabelle backend.
+- Last completed milestone: 6, the NTP4VC validation.
 - Milestone 3 commits:
   - `f8bc4b889396ece605a4d232ca7853f55bd7cefd` — separate the Rocq session, add the backend factory, preserve Dune basenames and mappings, and stabilize cache identity;
   - `2d9080b96a85ff778373fa115342262c1efba694` — run proof control and context search through `ProverBackend`;
@@ -315,6 +407,9 @@ For later milestones, record the date, container command, result, and relevant s
   - Each session is a full Isabelle process costing about 2 GB: available memory fell from 3470 MB to 1511 MB when one started. The container was later given more memory (11948 MB total, 8016 MB available at rest); with that headroom `test_two_sessions_are_live_at_once` passes rather than skipping. See the 2026-08-17 test record entry below.
   - Sledgehammer is not exposed as a tool. `automation_command` defaults to `apply auto`; using sledgehammer would mean writing it into the theory and reading its output back, which is not implemented or tested.
   - `find_consts` and `find_theorems` searched the whole session, which is why the Isabelle contract test asserts non-empty rather than exact results.
-- Exact Milestone 6 task: select at least one small NTP4VC theorem per prover with known expected results; run each through the same agent entry point and backend selection path; check state rendering, command rejection, rollback, completion detection, and saved proof output; and document commands, tool versions, runtime requirements, and reproducible failures.
+- Milestone 6 commits:
+  - `0af9831` — roll back Rocq proofs that have no `Proof.` command, found on the real NTP4VC obligation; and
+  - the validation commit adding `proof-search/configs/ntp4vc_validation.json` and this record.
+- Exact next task: make agent prompting backend-aware so live model runs work beyond Rocq. The 2026-08-17 live test record shows the failure mode; the files are the system prompt in `agent/context_manager.py` (hardcoded Coq and `coq_version`), `build_initial_prompt`'s use of `utils/coq_utils.py:extract_essential_proof_content` (Rocq-only theorem extraction, so Lean and Isabelle prompts say "(current theorem not found)"), and the query examples the prompts suggest (Rocq syntax that other backends reject). The deterministic backends themselves validated cleanly on all three provers.
 - Environment changed outside the repository: `isabelle-mcp` is installed in `/opt/venv` and its component is registered in `~/.isabelle/Isabelle2025-2/etc/components` (undo with `isabelle-mcp uninstall`). The abandoned IsaREPL attempt also left the four IsaREPL components registered there and built `Isa_REPL`, `Auto_Sledgehammer`, and `Performant_Isabelle_ML` heaps; these are unused and can be removed with `isabelle components -x`. `~/.isabelle/Isabelle2025-2/etc/settings` caps the JVM and Poly/ML heaps for this container's memory; deleting it restores Isabelle's stock behaviour.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
