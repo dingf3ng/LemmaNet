@@ -1,0 +1,18 @@
+# Pinned interactive-prover tooling for the LemmaNet proof agent.
+#
+# These tools are built artifacts (a Lean executable, Isabelle components), so
+# they are installed by scripts/provers/setup_*.sh rather than vendored. The
+# CoqPyt Python source is vendored instead; see proof-search/coqpyt/UPSTREAM.toml.
+#
+# The versions below are the ones NTP4VC's generated obligations are built
+# against. Changing any of them requires rebuilding the corresponding benchmark
+# artifacts.
+
+[lean]
+toolchain = "leanprover/lean4:v4.21.0"      # matches NTP4VC data/why3/lean-toolchain
+mathlib = "308445d7985027f538e281e18df29ca16ede2ba3"  # from data/why3/lake-manifest.json
+
+[lean.repl]
+repository = "https://github.com/leanprover-community/repl"
+branch = "bump_to_v4.21.0"
+commit = "b4967b310e5f776a73e992f936224f9e4028f0d7"
