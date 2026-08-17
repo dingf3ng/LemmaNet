@@ -48,6 +48,9 @@ class CoqPytSession:
         self.timeout = timeout
         self.proof_file = None
         self.proof = None
+        # Steps already present when the proof was loaded belong to the
+        # source and must never be popped by a rollback.
+        self._initial_step_count = 0
         self.last_error = None
         self.logger = setup_logger("CoqPytSession")
 
@@ -161,6 +164,7 @@ class CoqPytSession:
                 self.logger.debug("Removed 'Admitted.' to open proof for replay")
 
             self._invalidate_goal_caches()
+            self._initial_step_count = len(self.proof.steps)
 
             self.logger.info(f"Successfully loaded proof with {len(self.proof.steps)} initial steps")
 
@@ -755,23 +759,14 @@ class CoqPytSession:
 
             current_steps = len(self.proof.steps)
 
-            # Find the index of the "Proof." step (should not be popped)
-            proof_step_index = -1
-            for i, step in enumerate(self.proof.steps):
-                if step.text.strip() == "Proof.":
-                    proof_step_index = i
-                    break
-
-            if proof_step_index == -1:
-                self.last_error = "No 'Proof.' step found; cannot safely reset"
-                self.logger.error(self.last_error)
-                return False
-
-            min_steps = proof_step_index + 1  # Don't pop below this
+            # NTP4VC-generated files may open the proof body without a
+            # `Proof.` command, so the floor is the number of steps present
+            # when the file was loaded rather than a marker step.
+            min_steps = self._initial_step_count
 
             # Validate target step
             if target_step < min_steps:
-                self.last_error = f"Invalid target step {target_step} - must be >= {min_steps} (the 'Proof.' step)"
+                self.last_error = f"Invalid target step {target_step} - must be >= {min_steps} (the source's own steps)"
                 self.logger.error(self.last_error)
                 return False
 
@@ -789,14 +784,14 @@ class CoqPytSession:
             steps_to_remove = current_steps - target_step
 
             self.logger.info(f"Resetting proof from step {current_steps} to step {target_step}")
-            self.logger.debug(f"Will pop {steps_to_remove} steps (but never below 'Proof.')")
-            # Pop steps back to target, but never pop "Proof."
+            self.logger.debug(f"Will pop {steps_to_remove} steps (but never below the source's own steps)")
+            # Pop steps back to target, but never pop the source's own steps
             successful_pops = 0
             failed_pops = 0
 
             for i in range(steps_to_remove):
                 if len(self.proof.steps) <= min_steps:
-                    self.logger.debug("Reached 'Proof.' step; will not pop further.")
+                    self.logger.debug("Reached the source's own steps; will not pop further.")
                     break
                 try:
                     if self.proof.steps:

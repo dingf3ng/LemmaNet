@@ -38,6 +38,33 @@ def rocq_theorem(tmp_path: Path) -> TheoremIdentity:
     return TheoremIdentity(SourceLocation(source, tmp_path), "demo_theorem")
 
 
+def test_rollback_without_proof_marker(tmp_path: Path):
+    """NTP4VC-generated obligations state the theorem and immediately write
+    `Admitted.` with no `Proof.` command; rollback must still restore the
+    checkpoint instead of failing to find the marker."""
+    if shutil.which("coq-lsp") is None:
+        pytest.skip("coq-lsp is required for Rocq integration tests")
+    source = tmp_path / "no_marker.v"
+    source.write_text(
+        "Theorem no_marker : True /\\ True.\nAdmitted.\n", encoding="utf-8"
+    )
+    theorem = TheoremIdentity(SourceLocation(source, tmp_path), "no_marker")
+    backend = CoqPytBackend(timeout=30)
+    try:
+        state = run(backend.open(theorem))
+        assert len(state.goals) == 1
+        checkpoint = run(backend.checkpoint())
+        branched = run(backend.apply("split.")).state
+        assert [goal.conclusion for goal in branched.goals] == ["True", "True"]
+        restored = run(backend.rollback(checkpoint))
+        assert len(restored.goals) == 1
+        assert restored.revision == 0
+        complete = run(backend.apply("split; exact I.")).state
+        assert complete.is_complete
+    finally:
+        run(backend.close())
+
+
 def test_real_backend_contract(rocq_theorem: TheoremIdentity, tmp_path: Path):
     backend = CoqPytBackend(timeout=30)
     original = rocq_theorem.source.path.read_text(encoding="utf-8")

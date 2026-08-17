@@ -191,6 +191,7 @@ Stop when all three smoke tests are reproducible. Commit code and fixtures separ
 - 2026-08-17: The backends must be interchangeable, so `IsabelleBackend` runs every session on a private event loop it owns rather than the caller's. The asynchronous client underneath binds its subprocess transport, reader task, and locks to the creating loop, and `isabelle_mcp.evaluation` guards one in-flight evaluation per process; absorbing both in the adapter keeps the contract identical to Rocq and Lean instead of pushing an event-loop rule onto callers. Affected files: `proof-search/backend/isabelle_backend.py`.
 - 2026-08-17: Add `proof-search/tests/test_backend_parity.py`, one contract scenario run against every implemented backend. `AGENTS.md` asks for contract tests that run against every implementation, and until now only the deterministic stub was covered; a shared scenario is what actually shows the three provers behave the same.
 - 2026-08-17: `query` accepts any native diagnostic command in every backend, not just theorem search. Table 1 of the paper gives Rocq five query commands, and the Isabelle and Lean backends expose the same breadth through their own syntax. Affected files: `proof-search/backend/isabelle_backend.py`, `proof-search/backend/lean_backend.py`.
+- 2026-08-17: Rocq rollback's floor is the number of steps present when the file was loaded, not a literal `Proof.` marker. NTP4VC-generated obligations write `Theorem … .` directly followed by `Admitted.`, so requiring the marker made every rollback fail on them; the loaded step count protects the same source-owned steps and also covers `Proof with …` variants. Affected files: `proof-search/backend/coqpyt_session.py`, `proof-search/tests/test_coqpyt_backend.py`.
 
 Add future dated entries with the choice, reason, and affected files. Do not use this section as a work log.
 
@@ -267,6 +268,8 @@ No implementation tests run for Milestone 0; it changes documentation only.
 2026-08-17 Isabelle: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py` — 2 passed, 1 skipped in 124.27s, driving the backend with one `asyncio.run` per operation. The skip is `test_two_sessions_are_live_at_once`: two sessions need about 4400 MB and 3365 MB were available.
 
 2026-08-17 Isabelle, after the container's memory was increased to 11948 MB total (8016 MB available at rest): `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py::test_two_sessions_are_live_at_once` — 1 passed in 56.06s. Two concurrent Isabelle sessions opened, advanced independently, and correctly rejected a checkpoint foreign to one of them.
+
+2026-08-17 Rocq rollback fix: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_coqpyt_backend.py::test_rollback_without_proof_marker` — 1 passed in 11.16s against Rocq 9.0.0. The fixture states the theorem and immediately writes `Admitted.` with no `Proof.` command, checkpoints, branches with `split.`, and rolls back. Before the fix the rollback failed with "No 'Proof.' step found; cannot safely reset", observed on the real NTP4VC obligation `func_literals_Top_g4.g4`.
 
 For later milestones, record the date, container command, result, and relevant skipped tests.
 
