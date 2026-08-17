@@ -323,3 +323,28 @@ def test_missing_repl_executable_is_reported_at_open(theorem, tmp_path):
     with pytest.raises(ProverProtocolError, match="not found"):
         run(backend.open(theorem))
     assert backend.lifecycle is LifecycleState.CLOSED
+
+
+@pytest.mark.parametrize("command, answer, expected", [
+    ("#find _ ∧ _ ↔ _ ∧ _", {"env": 1, "messages": [
+        {"severity": "info", "data": "And.comm : a ∧ b ↔ b ∧ a"}]}, "And.comm"),
+    ("#print And.comm", {"env": 1, "messages": [
+        {"severity": "info", "data": "theorem And.comm : ∀ {a b : Prop}, a ∧ b ↔ b ∧ a"}]},
+     "theorem And.comm"),
+    ("#check @And.symm", {"env": 1, "messages": [
+        {"severity": "info", "data": "@And.symm : ∀ {a b : Prop}, a ∧ b → b ∧ a"}]},
+     "And.symm"),
+    ("#print axioms And.comm", {"env": 1, "messages": [
+        {"severity": "info", "data": "'And.comm' does not depend on any axioms"}]},
+     "does not depend"),
+    ("apply?", {"proofState": 9, "goals": [], "messages": [
+        {"severity": "info", "data": "Try this: exact And.symm h"}]}, "Try this"),
+])
+def test_query_covers_the_rocq_query_surface(theorem, tmp_path, command, answer, expected):
+    """Search, Print, About, Check, and axiom listing all go through query."""
+    backend = build(tmp_path, {command: answer})
+    before = run(backend.open(theorem))
+    result = run(backend.query(command))
+    assert expected in result.output
+    assert run(backend.state()) == before
+    run(backend.close())

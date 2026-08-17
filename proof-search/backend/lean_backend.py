@@ -315,10 +315,22 @@ class LeanReplBackend(ProverBackend):
     async def query(self, command: str) -> QueryResult:
         """Run a Lean context query without advancing the proof.
 
-        Commands starting with `#` run against the file's environment.
-        Anything else runs as a tactic against the current proof state, whose
-        result is discarded; Lean proof states are immutable, so the proof is
-        unaffected either way.
+        Commands starting with `#` run against the file's environment; anything
+        else runs as a tactic against the current proof state, whose result is
+        discarded. Lean proof states are immutable, so the proof is unaffected
+        either way. This gives the same breadth the Rocq backend has for
+        `Search`/`Print`/`Locate`/`About`/`Check`:
+
+        ==================================  ====================================
+        purpose                             Lean command
+        ==================================  ====================================
+        search by name or pattern           ``#find _ + _ = _``
+        search for a term closing the goal  ``exact?`` / ``apply?``
+        print a declaration's definition    ``#print And.comm``
+        show a declaration's type           ``#check @And.comm``
+        type-check a term                   ``#check (fun n => n + 1)``
+        list the axioms a proof depends on  ``#print axioms And.comm``
+        ==================================  ====================================
         """
         self._require("query", LifecycleState.OPEN, LifecycleState.COMPLETE)
         before = self._read_state()
