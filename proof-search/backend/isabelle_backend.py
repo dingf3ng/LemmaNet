@@ -495,6 +495,12 @@ class IsabelleBackend(ProverBackend):
             ),
             destination.stem,
         )
+        # Commands were accepted inside the working theory, so fact references
+        # the model qualified with its name must follow the rename or the
+        # certificate cannot replay outside the session.
+        certificate = certificate.replace(
+            f"{_WORKING_THEORY}.", f"{destination.stem}."
+        )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             "w", dir=destination.parent, delete=False, encoding="utf-8"

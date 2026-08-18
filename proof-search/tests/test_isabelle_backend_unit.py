@@ -469,3 +469,24 @@ def test_a_never_finishing_evaluation_times_out(prover, theorem, monkeypatch):
         assert backend.lifecycle is LifecycleState.CLOSED
     finally:
         evaluation.evaluate_to = accepted
+
+
+def test_saved_certificate_requalifies_working_theory_facts(prover, theorem, tmp_path):
+    """Facts qualified with the working theory's name must follow the rename.
+
+    Commands are accepted inside the `LemmaNetWorking` working copy, so the
+    model may cite session facts as `LemmaNetWorking.<fact>`. The certificate
+    is renamed after its destination; without requalifying those references it
+    cannot replay. Observed on NTP4VC `imp_SymStateSet_of_list_to_listqtvc`.
+    """
+    qualified = "apply (simp add: LemmaNetWorking.mk'spec)"
+    prover.script[(qualified,)] = []
+    backend = build()
+    run(backend.open(theorem))
+    run(backend.apply(qualified))
+    destination = tmp_path / "Renamed.thy"
+    run(backend.save_proof(destination))
+    text = destination.read_text(encoding="utf-8")
+    assert "LemmaNetWorking." not in text
+    assert "apply (simp add: Renamed.mk'spec)" in text
+    run(backend.close())
