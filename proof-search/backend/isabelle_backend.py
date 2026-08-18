@@ -27,11 +27,16 @@ from .prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, GoalId, HelperLemmaCommands, HelperLemmaSpec,
     InvalidCheckpointError, InvalidLifecycleError, LifecycleState, ProofState,
-    ProverBackend, ProverFeedback, ProverProtocolError, ProvingContext, QueryResult,
+    ProverBackend, ProverFeedback, ProverProtocolError, ProverTimeoutError,
+    ProvingContext, QueryResult,
     SavedProofCertificate, TheoremIdentity,
 )
 
 logger = setup_logger("IsabelleBackend")
+
+# How often to re-check an evaluation that outlasted `evaluate_to`'s own
+# polling budget. Bounded overall by the session timeout, not by this value.
+_EVALUATION_POLL_SECONDS = 1.0
 
 
 class _ProverLoop:
@@ -269,6 +274,7 @@ class IsabelleBackend(ProverBackend):
         view = await asyncio.wait_for(
             evaluate_to(self._client, path, last_line), self._timeout
         )
+        view = await self._await_evaluation(view, path)
         errors = self._errors(view, last_line)
         state = await asyncio.wait_for(
             goal_tool(self._client, path, MCPLine(last_line)), self._timeout
@@ -278,6 +284,33 @@ class IsabelleBackend(ProverBackend):
             for index, text in enumerate(state.subgoals)
         )
         return goals, errors
+
+    async def _await_evaluation(self, view: Any, path: str) -> Any:
+        """Poll an evaluation that is still running until PIDE finishes it.
+
+        `evaluate_to` returns when its own polling budget expires even though
+        PIDE may still be processing; the view then reports ``in_progress``
+        and the module-level evaluation guard stays armed, so the next tool
+        call would fail with "Evaluation in progress". First loads of heavy
+        import graphs routinely outlast that budget. Bounded by the session
+        timeout; on expiry the state cannot be trusted and the caller's
+        cleanup path closes the session.
+        """
+        if getattr(view, "status", None) != "in_progress":
+            return view
+        from isabelle_mcp.evaluation import evaluation_status
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._timeout
+        while getattr(view, "status", None) == "in_progress":
+            if loop.time() >= deadline:
+                raise ProverTimeoutError(
+                    f"Isabelle did not finish evaluating {path} "
+                    f"within {self._timeout} seconds"
+                )
+            await asyncio.sleep(_EVALUATION_POLL_SECONDS)
+            view = await evaluation_status(self._client)
+        return view
 
     def _errors(self, view: Any, last_line: int) -> tuple[ProverFeedback, ...]:
         """Collect errors that belong to the proof commands just evaluated.
@@ -426,6 +459,7 @@ class IsabelleBackend(ProverBackend):
             view = await asyncio.wait_for(
                 evaluate_to(self._client, path, last_line), self._timeout
             )
+            view = await self._await_evaluation(view, path)
             errors = self._errors(view, last_line)
             if errors:
                 raise CommandRejectedError(command, before, errors)

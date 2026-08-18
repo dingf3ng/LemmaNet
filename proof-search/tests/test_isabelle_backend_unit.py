@@ -409,3 +409,63 @@ def test_close_releases_the_working_directory(prover, theorem):
     assert working is not None and working.is_file()
     run(backend.close())
     assert not working.exists()
+
+
+def test_open_waits_for_a_slow_evaluation_to_finish(prover, theorem, monkeypatch):
+    """A view still `in_progress` after `evaluate_to` must be polled, not used.
+
+    On a real prover a heavy import graph outlasts `evaluate_to`'s own polling
+    budget; it then returns status "in_progress" with the module-level
+    evaluation guard still armed, and the next tool call fails with
+    "Evaluation in progress". Observed on NTP4VC `div_Div_div_sb_qrqtvc`.
+    """
+    evaluation = sys.modules["isabelle_mcp.evaluation"]
+    accepted = evaluation.evaluate_to
+    polls = []
+
+    async def slow_evaluate(client, path, line):
+        slow_evaluate.final = await accepted(client, path, line)
+        return FakeView(status="in_progress")
+
+    async def evaluation_status(client):
+        polls.append(True)
+        if len(polls) < 2:
+            return FakeView(status="in_progress")
+        return slow_evaluate.final
+
+    evaluation.evaluate_to = slow_evaluate
+    evaluation.evaluation_status = evaluation_status
+    monkeypatch.setattr("backend.isabelle_backend._EVALUATION_POLL_SECONDS", 0.01)
+    backend = build()
+    try:
+        state = run(backend.open(theorem))
+        assert [goal.conclusion for goal in state.goals] == ["P ∧ Q ⟹ Q ∧ P"]
+        assert len(polls) >= 2
+    finally:
+        evaluation.evaluate_to = accepted
+        run(backend.close())
+
+
+def test_a_never_finishing_evaluation_times_out(prover, theorem, monkeypatch):
+    from backend.isabelle_backend import IsabelleBackend
+    from backend.prover_backend import ProverTimeoutError
+
+    evaluation = sys.modules["isabelle_mcp.evaluation"]
+    accepted = evaluation.evaluate_to
+
+    async def never_done(client, path, line):
+        return FakeView(status="in_progress")
+
+    async def still_running(client):
+        return FakeView(status="in_progress")
+
+    evaluation.evaluate_to = never_done
+    evaluation.evaluation_status = still_running
+    monkeypatch.setattr("backend.isabelle_backend._EVALUATION_POLL_SECONDS", 0.01)
+    backend = IsabelleBackend(logic="HOL", timeout=1)
+    try:
+        with pytest.raises(ProverTimeoutError):
+            run(backend.open(theorem))
+        assert backend.lifecycle is LifecycleState.CLOSED
+    finally:
+        evaluation.evaluate_to = accepted
