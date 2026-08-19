@@ -11,6 +11,7 @@ import asyncio
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -19,13 +20,13 @@ from .lean_protocol import (
     DeclarationSpan, SorryGoal, error_feedback, parse_goals, parse_messages,
     parse_sorries, render_certificate, select_sorry, source_declarations,
 )
-from .lean_repl_session import LeanReplSession
+from .lean_repl_session import LeanReplDrainTimeoutError, LeanReplSession
 from .prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, HelperLemmaCommands, HelperLemmaSpec,
     InvalidCheckpointError, InvalidLifecycleError, LifecycleState, ProofState,
     ProverBackend, ProverFeedback, ProverProtocolError, ProvingContext, QueryResult,
-    SavedProofCertificate, TheoremIdentity,
+    ProverTimeoutError, SavedProofCertificate, TheoremIdentity,
 )
 
 logger = setup_logger("LeanReplBackend")
@@ -72,6 +73,7 @@ class LeanReplBackend(ProverBackend):
         project_root: Path | None = None,
         timeout: int = 60,
         open_timeout: int | None = None,
+        drain_timeout: float | None = None,
         automation: str | None = _DEFAULT_AUTOMATION,
         use_lake: bool = True,
         session_factory: Callable[..., LeanReplSession] = LeanReplSession,
@@ -89,6 +91,7 @@ class LeanReplBackend(ProverBackend):
         )
         self._timeout = timeout
         # Elaborating a file's imports costs far more than one tactic.
+        self._drain_timeout = timeout if drain_timeout is None else drain_timeout
         self._open_timeout = open_timeout if open_timeout is not None else max(timeout, 900)
         self._automation = automation
         self._use_lake = use_lake
@@ -108,6 +111,7 @@ class LeanReplBackend(ProverBackend):
         self._revision = 0
         self._commands: list[str] = []
         self._checkpoints: dict[int, tuple[int, tuple[str, ...], tuple[Goal, ...]]] = {}
+        self._active_project_root: Path | None = None
 
     @property
     def lifecycle(self) -> LifecycleState:
@@ -132,15 +136,97 @@ class LeanReplBackend(ProverBackend):
                 await self.close()
             raise
 
+    def _new_session(self) -> LeanReplSession:
+        return self._session_factory(
+            self._repl_path,
+            project_root=self._active_project_root,
+            timeout=self._timeout,
+            drain_timeout=self._drain_timeout,
+            use_lake=self._use_lake,
+        )
+
     async def _request(
         self, payload: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         assert self._session is not None
         try:
             return await self._run(self._session.request, payload, timeout=timeout)
+        except LeanReplDrainTimeoutError as error:
+            await self._restart_and_replay(error.drain_seconds)
+            assert self._session is not None
+            retry = dict(payload)
+            if "proofState" in retry:
+                retry["proofState"] = self._proof_state
+            if retry.get("env") is not None:
+                retry["env"] = self._environment
+            return await self._run(self._session.request, retry, timeout=timeout)
         except ProverProtocolError:
-            # A broken or desynchronized stream cannot be recovered in place.
             await self.close()
+            raise
+
+    async def _restart_and_replay(self, drain_seconds: float) -> None:
+        """Replace a wedged process and rebuild its immutable state prefix."""
+        assert self._source_text is not None and self._theorem is not None
+        old_session = self._session
+        started = time.monotonic()
+        if old_session is not None:
+            await asyncio.to_thread(old_session.close)
+        session = self._new_session()
+        self._session = session
+        try:
+            await self._run(session.start)
+            answer = await self._run(
+                session.request,
+                {"cmd": self._source_text, "env": None},
+                timeout=self._open_timeout,
+            )
+            feedback = parse_messages(answer)
+            errors = error_feedback(feedback)
+            if errors or "env" not in answer:
+                detail = errors[0].message if errors else "no environment"
+                raise ProverProtocolError(
+                    f"Lean restart could not reopen the source: {detail}"
+                )
+            _, sorry = select_sorry(
+                self._source_text, self._theorem.name, parse_sorries(answer)
+            )
+            proof_state = sorry.proof_state
+            goals = parse_goals((sorry.goal,), 0)
+            replay_started = time.monotonic()
+            for revision, command in enumerate(self._commands, 1):
+                replay = await self._run(
+                    session.request,
+                    {"tactic": command, "proofState": proof_state},
+                    timeout=self._timeout,
+                )
+                replay_feedback = error_feedback(parse_messages(replay))
+                if "message" in replay or replay_feedback or "proofState" not in replay:
+                    detail = str(replay.get("message") or replay_feedback or replay)
+                    raise ProverProtocolError(
+                        f"Lean restart could not replay {command!r}: {detail}"
+                    )
+                proof_state = int(replay["proofState"])
+                goals = parse_goals(replay.get("goals") or (), revision)
+            replay_seconds = time.monotonic() - replay_started
+            self._environment = int(answer["env"])
+            self._proof_state = proof_state
+            self._goals = goals
+            self._session_token = object()
+            self._checkpoints.clear()
+            logger.info(
+                "MITIGATION L2 restart_replay drain_seconds=%.3f "
+                "restart_seconds=%.3f replay_seconds=%.3f commands=%d",
+                drain_seconds,
+                time.monotonic() - started,
+                replay_seconds,
+                len(self._commands),
+            )
+        except BaseException:
+            await asyncio.to_thread(session.close)
+            self._session = None
+            self._session_token = None
+            self._checkpoints.clear()
+            self._lifecycle = LifecycleState.CLOSED
             raise
 
     async def open(self, theorem: TheoremIdentity) -> ProofState:
@@ -153,12 +239,8 @@ class LeanReplBackend(ProverBackend):
             if theorem.source.workspace is not None
             else self._project_root
         )
-        session = self._session_factory(
-            self._repl_path,
-            project_root=project_root,
-            timeout=self._timeout,
-            use_lake=self._use_lake,
-        )
+        self._active_project_root = project_root
+        session = self._new_session()
         self._session = session
         try:
             await self._run(session.start)
@@ -207,6 +289,21 @@ class LeanReplBackend(ProverBackend):
         self._require("state", LifecycleState.OPEN, LifecycleState.COMPLETE)
         return self._read_state()
 
+    def _timeout_rejection(
+        self, command: str, before: ProofState
+    ) -> CommandRejectedError:
+        logger.info(
+            "MITIGATION L1 timeout_rejection timeout_seconds=%s command=%r",
+            self._timeout,
+            command,
+        )
+        return CommandRejectedError(command, before, (
+            ProverFeedback(
+                f"command timed out after {self._timeout} seconds",
+                FeedbackSeverity.ERROR,
+            ),
+        ))
+
     async def apply(self, command: str) -> CommandResult:
         self._require("apply", LifecycleState.OPEN)
         before = self._read_state()
@@ -214,9 +311,14 @@ class LeanReplBackend(ProverBackend):
             raise CommandRejectedError(command, before, (
                 ProverFeedback("empty command", FeedbackSeverity.ERROR),
             ))
-        answer = await self._request(
-            {"tactic": command.strip(), "proofState": self._proof_state}
-        )
+        try:
+            answer = await self._request(
+                {"tactic": command.strip(), "proofState": self._proof_state}
+            )
+        except ProverTimeoutError:
+            if self._lifecycle is not LifecycleState.OPEN:
+                raise
+            raise self._timeout_rejection(command, before) from None
         rejection = self._rejection(command, before, answer)
         if rejection is not None:
             raise rejection
@@ -339,12 +441,19 @@ class LeanReplBackend(ProverBackend):
             raise CommandRejectedError(command, before, (
                 ProverFeedback("empty query", FeedbackSeverity.ERROR),
             ))
-        if stripped.startswith("#"):
-            answer = await self._request({"cmd": stripped, "env": self._environment})
-        else:
-            answer = await self._request(
-                {"tactic": stripped, "proofState": self._proof_state}
-            )
+        try:
+            if stripped.startswith("#"):
+                answer = await self._request(
+                    {"cmd": stripped, "env": self._environment}
+                )
+            else:
+                answer = await self._request(
+                    {"tactic": stripped, "proofState": self._proof_state}
+                )
+        except ProverTimeoutError:
+            if self._lifecycle not in (LifecycleState.OPEN, LifecycleState.COMPLETE):
+                raise
+            raise self._timeout_rejection(command, before) from None
         if "message" in answer:
             raise CommandRejectedError(command, before, (
                 ProverFeedback(str(answer["message"]), FeedbackSeverity.ERROR),

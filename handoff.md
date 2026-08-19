@@ -456,3 +456,12 @@ For later milestones, record the date, container command, result, and relevant s
 - Every milestone in the original plan (0 through 6) plus the Milestone 7 fix is now complete and, where applicable, live-verified. There is no queued next task; natural follow-up work, none of it blocking, includes: getting the live Isabelle run to actually close a real obligation (raise `--max-steps`, relax `max_context_search`, or pick an easier one), and building or running additional NTP4VC obligations end to end now that all three backends are wired through the same agent path.
 - Environment changed outside the repository: `isabelle-mcp` is installed in `/opt/venv` and its component is registered in `~/.isabelle/Isabelle2025-2/etc/components` (undo with `isabelle-mcp uninstall`). The abandoned IsaREPL attempt also left the four IsaREPL components registered there and built `Isa_REPL`, `Auto_Sledgehammer`, and `Performant_Isabelle_ML` heaps; these are unused and can be removed with `isabelle components -x`. `~/.isabelle/Isabelle2025-2/etc/settings` caps the JVM and Poly/ML heaps for this container's memory; deleting it restores Isabelle's stock behaviour.
 - The worktree was clean at the start of Milestone 3. `temp_paper/` was not modified or committed.
+
+### Round-2 infrastructure fixes
+
+- 2026-08-19: L1/L2 complete. `LeanReplSession` retains one timed-out request and drains its late answer before sending the next request. If the drain exceeds one command-timeout interval, `LeanReplBackend` restarts the REPL, reopens the source, replays the accepted prefix, invalidates checkpoints tied to the dead process, and retries the next request. The original timed-out command is an atomic `CommandRejectedError`. Logs record timeout rejection, drain, restart, and replay time under `MITIGATION L1`/`L2` markers.
+- Regression-first observation: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_lean_backend_unit.py` failed because `drain_timeout` and `LeanReplDrainTimeoutError` did not exist and backend timeouts propagated fatally.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_lean_backend_unit.py` — 23 passed in 0.23s.
+- Last completed round-2 fix: L1/L2.
+- Known failures: none in the focused suite.
+- Exact next task: implement L3 `lean.max_heartbeats`, including query-specific bounds and mitigation logging.

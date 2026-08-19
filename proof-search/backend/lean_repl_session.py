@@ -14,6 +14,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Mapping
@@ -26,6 +27,14 @@ logger = setup_logger("LeanReplSession")
 _STDERR_LINES = 50
 
 
+class LeanReplDrainTimeoutError(ProverTimeoutError):
+    """The answer for an earlier timed-out request never arrived."""
+
+    def __init__(self, message: str, drain_seconds: float) -> None:
+        self.drain_seconds = drain_seconds
+        super().__init__(message)
+
+
 class LeanReplSession:
     """One Lean REPL subprocess driven over its JSON line protocol."""
 
@@ -35,17 +44,27 @@ class LeanReplSession:
         *,
         project_root: Path | None = None,
         timeout: float = 60.0,
+        drain_timeout: float | None = None,
         use_lake: bool = True,
     ) -> None:
         self._repl_path = Path(repl_path)
         self._project_root = Path(project_root) if project_root is not None else None
         self._timeout = timeout
+        self._drain_timeout = timeout if drain_timeout is None else drain_timeout
         self._use_lake = use_lake and project_root is not None
         self._process: subprocess.Popen[str] | None = None
         self._answers: queue.Queue[str | BaseException] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=_STDERR_LINES)
         self._readers: list[threading.Thread] = []
         self._desynchronized = False
+        self._pending_request: dict[str, Any] | None = None
+
+    @property
+    def pending_request(self) -> Mapping[str, Any] | None:
+        """Return the request whose late answer must be discarded, if any."""
+        if self._pending_request is None:
+            return None
+        return dict(self._pending_request)
 
     @property
     def is_running(self) -> bool:
@@ -122,6 +141,8 @@ class LeanReplSession:
         self, payload: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         """Send one request and return the decoded answer."""
+        if self._pending_request is not None:
+            self._drain_late_answer()
         if self._desynchronized:
             raise ProverProtocolError(
                 "the Lean REPL session is desynchronized and must be closed"
@@ -140,13 +161,35 @@ class LeanReplSession:
                 f"could not send a request to the Lean REPL: {error}"
             ) from error
         try:
-            answer = self._answers.get(timeout=timeout or self._timeout)
+            wait_seconds = self._timeout if timeout is None else timeout
+            answer = self._answers.get(timeout=wait_seconds)
         except queue.Empty:
-            # The answer may still arrive; no later request can trust the stream.
-            self._desynchronized = True
+            self._pending_request = dict(payload)
             raise ProverTimeoutError(
-                f"the Lean REPL did not answer within {timeout or self._timeout} seconds"
+                f"the Lean REPL did not answer within {wait_seconds} seconds"
             ) from None
+        return self._decode_answer(answer)
+
+    def _drain_late_answer(self) -> None:
+        started = time.monotonic()
+        try:
+            answer = self._answers.get(timeout=self._drain_timeout)
+        except queue.Empty:
+            elapsed = time.monotonic() - started
+            raise LeanReplDrainTimeoutError(
+                "the Lean REPL late answer did not arrive within "
+                f"{self._drain_timeout} seconds",
+                elapsed,
+            ) from None
+        self._decode_answer(answer)
+        self._pending_request = None
+        elapsed = time.monotonic() - started
+        logger.info("MITIGATION L1 drain_rejection drain_seconds=%.3f", elapsed)
+
+    def _decode_answer(
+        self, answer: str | BaseException
+    ) -> dict[str, Any]:
+        """Validate one framed response from the reader queue."""
         if isinstance(answer, BaseException):
             self._desynchronized = True
             raise ProverProtocolError(
@@ -170,6 +213,7 @@ class LeanReplSession:
         """Stop the REPL, escalating to a kill if it does not exit."""
         process = self._process
         self._process = None
+        self._pending_request = None
         if process is None:
             return
         try:

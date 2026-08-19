@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 
 from backend.lean_backend import LeanReplBackend
+from backend.lean_repl_session import LeanReplDrainTimeoutError
 from backend.prover_backend import (
     CommandKind, CommandRejectedError, HelperLemmaSpec, InvalidCheckpointError,
-    InvalidLifecycleError, LifecycleState, ProverProtocolError, SourceLocation,
-    TheoremIdentity,
+    InvalidLifecycleError, LifecycleState, ProverProtocolError, ProverTimeoutError,
+    SourceLocation, TheoremIdentity,
 )
 
 SOURCE = """namespace demo
@@ -241,6 +242,69 @@ def test_query_failure_is_reported_without_changing_state(theorem, tmp_path):
     assert backend.lifecycle is LifecycleState.OPEN
     run(backend.close())
 
+
+def test_timeout_is_rejected_and_a_wedged_session_restarts_and_replays(
+    theorem, tmp_path
+):
+    sessions = []
+
+    class WedgedSession(FakeSession):
+        def request(self, payload, *, timeout=None):
+            self.requests.append(dict(payload))
+            if "cmd" in payload and payload.get("env") is None:
+                return OPEN_ANSWER
+            tactic = payload.get("tactic", "")
+            if tactic.endswith("constructor"):
+                return {"proofState": 1, "goals": ["⊢ Q", "⊢ P"]}
+            if tactic.endswith("hang"):
+                raise ProverTimeoutError(
+                    "the Lean REPL did not answer within 60 seconds"
+                )
+            raise LeanReplDrainTimeoutError("late answer never arrived", 60.0)
+
+    class RecoveredSession(FakeSession):
+        def request(self, payload, *, timeout=None):
+            self.requests.append(dict(payload))
+            if "cmd" in payload and payload.get("env") is None:
+                return OPEN_ANSWER
+            tactic = payload.get("tactic", "")
+            if tactic.endswith("constructor"):
+                return {"proofState": 1, "goals": ["⊢ Q", "⊢ P"]}
+            if tactic.endswith("exact h.2"):
+                return {"proofState": 2, "goals": ["⊢ P"]}
+            return {"message": f"unexpected request: {payload}"}
+
+    def factory(*args, **kwargs):
+        cls = WedgedSession if not sessions else RecoveredSession
+        session = cls(*args, **kwargs)
+        sessions.append(session)
+        return session
+
+    repl = tmp_path / "repl"
+    repl.write_text("", encoding="utf-8")
+    backend = LeanReplBackend(
+        repl_path=repl, session_factory=factory, use_lake=False
+    )
+    run(backend.open(theorem))
+    run(backend.apply("constructor"))
+    checkpoint = run(backend.checkpoint())
+
+    before = run(backend.state())
+    with pytest.raises(CommandRejectedError, match="timed out after 60") as rejected:
+        run(backend.apply("hang"))
+    assert rejected.value.state == before
+    assert run(backend.state()) == before
+
+    recovered = run(backend.apply("exact h.2")).state
+    assert recovered.revision == 2
+    assert len(sessions) == 2
+    assert sessions[0].closed
+    replayed = [request.get("tactic", "") for request in sessions[1].requests]
+    assert any(command.endswith("constructor") for command in replayed)
+    assert any(command.endswith("exact h.2") for command in replayed)
+    with pytest.raises(InvalidCheckpointError):
+        run(backend.rollback(checkpoint))
+    run(backend.close())
 
 def test_helper_lemma_scope_tracks_the_current_goal_count(theorem, tmp_path):
     script = {"constructor": {"proofState": 1, "goals": ["⊢ Q", "⊢ P"]}}
