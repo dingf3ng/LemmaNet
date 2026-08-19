@@ -484,3 +484,5 @@ For later milestones, record the date, container command, result, and relevant s
 - Last completed round-2 fix: A1. All required fixes and milestone-wide verification are complete.
 - Known failures: none. One Isabelle concurrency integration test is environment-skipped for documented memory headroom.
 - Exact next task: prepare the paired experiment configuration/runner, build Part B targets, and run zero-API preflight.
+- 2026-08-19 experiment instrumentation: every live model response now logs a structured `LLM_USAGE` record containing call number, prompt/completion/cached tokens, per-call estimated cost, and cumulative cost. This supplies the fix plan's per-step usage measurement without changing prompts or model calls.
+- Verification: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 167 passed, 48 deselected in 4.51s; one pre-existing `PytestReturnNotNoneWarning`.

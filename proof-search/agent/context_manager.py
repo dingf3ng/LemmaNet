@@ -504,15 +504,23 @@ class CoqChatSession:
 
             # Track token usage and cost only for live (non-locally-cached) calls
             if not using_cached_response:
+                call_cost = 0.0
                 self.total_prompt_tokens += prompt_tokens
                 self.total_completion_tokens += completion_tokens
                 self.total_cached_tokens += cached_tokens
                 self.total_cache_creation_tokens += cached_creation_tokens
                 self.api_call_count += 1
                 try:
-                    self.total_cost += litellm.completion_cost(completion_response=response)
+                    call_cost = litellm.completion_cost(completion_response=response)
+                    self.total_cost += call_cost
                 except Exception as cost_err:
                     self.logger.warning(f"Cost computation skipped: {cost_err}")
+                self.logger.info(
+                    "LLM_USAGE call=%d prompt_tokens=%d completion_tokens=%d "
+                    "cached_tokens=%d cost_usd=%.4f cumulative_cost_usd=%.4f",
+                    self.api_call_count, prompt_tokens, completion_tokens,
+                    cached_tokens, call_cost, self.total_cost,
+                )
 
             if not assistant_message_obj:
                 raise ValueError("No assistant message object found")

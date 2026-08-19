@@ -9,6 +9,7 @@ found)". These tests are deterministic and make no model requests.
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,6 +56,36 @@ def test_chat_session_stops_before_calling_model_at_cost_ceiling(monkeypatch):
 
     assert result["error"] == "cost budget exhausted"
     assert session.cost_budget_exhausted
+
+
+def test_chat_session_logs_usage_for_each_live_model_call(monkeypatch):
+    session = CoqChatSession(enable_local_session_caching=False)
+    usage_logs = []
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            content=None,
+            tool_calls=[SimpleNamespace(
+                id="call-1",
+                function=SimpleNamespace(name="plan", arguments='{"plan": "p"}'),
+            )],
+        ))],
+        usage=SimpleNamespace(
+            prompt_tokens=123,
+            completion_tokens=17,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=23),
+        ),
+    )
+    monkeypatch.setattr("agent.context_manager.litellm.completion", lambda **_: response)
+    monkeypatch.setattr("agent.context_manager.litellm.completion_cost", lambda **_: 0.0123)
+    monkeypatch.setattr(session.logger, "info", lambda message, *args: usage_logs.append(message % args))
+
+    result = session.send_message("continue")
+
+    assert result["prompt_tokens"] == 123
+    assert usage_logs == [
+        "LLM_USAGE call=1 prompt_tokens=123 completion_tokens=17 "
+        "cached_tokens=23 cost_usd=0.0123 cumulative_cost_usd=0.0123"
+    ]
 
 
 def test_profiles_are_actually_different_across_backends():
