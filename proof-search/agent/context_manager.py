@@ -57,12 +57,14 @@ _LEAN_PROFILE = BackendPromptProfile(
     display_name="Lean 4 (4.21.0)",
     tactic_examples="'intro h', 'constructor', 'exact h.2'",
     query_help=(
-        "- #find [pattern]: Find declarations matching a pattern, e.g. "
-        "'#find _ + _ = _ + _'\n"
-        "- exact? / apply?: Search for a term or tactic that closes the current goal\n"
-        "- #check [term]: Show the type of a term or expression\n"
-        "- #print [identifier]: Show the definition of an identifier\n"
-        "- #print axioms [identifier]: List the axioms a proof depends on"
+        "- Prefer exact?, apply?, and #check for focused, bounded searches.\n"
+        "- exact? / apply?: Search for a term or tactic that closes the current goal.\n"
+        "- #check [term]: Show the type of a term or expression; use "
+        "'open Namespace in #check term' when a scoped name is needed.\n"
+        "- #find [specific pattern]: Find declarations matching a constrained pattern. "
+        "An open-ended #find pattern can be slow and may be rejected.\n"
+        "- #print [identifier]: Show the definition of an identifier.\n"
+        "- #print axioms [identifier]: List the axioms a proof depends on."
     ),
     unsound_examples="'sorry'",
     helper_lemma_native="Lean's have",

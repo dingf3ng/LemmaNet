@@ -84,6 +84,16 @@ def test_query_tool_offers_the_prover_native_syntax():
     assert "Search [identifier]" not in isabelle_query
 
 
+def test_lean_profile_steers_away_from_open_ended_find():
+    description = command_description(
+        CoqChatSession(backend_name="lean", enable_local_session_caching=False),
+        "query",
+    )
+    assert "Prefer exact?, apply?, and #check" in description
+    assert "open-ended #find" in description
+    assert "may be rejected" in description
+
+
 def test_helper_lemma_tool_names_the_native_construct():
     lean_tool = tool(
         CoqChatSession(backend_name="lean", enable_local_session_caching=False),

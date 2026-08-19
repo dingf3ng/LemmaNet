@@ -465,6 +465,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: L3 complete. Lean tactics run under configured `lean.max_heartbeats` (default 200,000); queries use the lower 50,000 bound. Heartbeat errors are atomic rejections and log `MITIGATION L3 heartbeat_rejection`.
 - Regression-first observation: the new injection test saw raw commands, and the real-REPL test initially found that `simp` was too small to exhaust one heartbeat. The final deterministic fixture uses `#reduce (List.range 10000).length`, which returns Lean's native maximum-heartbeats error.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend_unit.py proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_cli_backend.py` — 38 passed in 2.79s. `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend.py -k max_heartbeats` — 1 passed, 3 deselected in 8.59s.
-- Last completed round-2 fix: L3.
-- Known failures: none in the focused or L3 integration suite.
-- Exact next task: implement L4 Lean prompt guidance against open-ended `#find` queries.
+- 2026-08-19: L4 complete. The Lean profile now prefers `exact?`, `apply?`, `#check`, and scoped `open ... in #check`; it warns that open-ended `#find` can be slow and may be rejected.
+- Regression-first observation: the new profile test failed because the prompt presented `#find` first and had no slowness warning.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_context_manager_backend_profiles.py` — 15 passed in 2.13s.
+- Last completed round-2 fix: L4.
+- Known failures: none in the focused Lean suites.
+- Exact next task: implement I1 transitive copying for Isabelle same-directory `./` imports.
