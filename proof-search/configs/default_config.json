@@ -27,6 +27,7 @@
     "project_root": null,
     "use_lake": true,
     "open_timeout": null,
+    "max_heartbeats": 200000,
     "automation": "aesop"
   },
   "isabelle": {

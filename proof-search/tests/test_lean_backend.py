@@ -117,6 +117,21 @@ def test_real_backend_contract(lean_theorem: TheoremIdentity, tmp_path: Path):
     assert backend.lifecycle is LifecycleState.CLOSED
 
 
+def test_max_heartbeats_rejects_inside_lean(
+    lean_theorem: TheoremIdentity, caplog
+):
+    backend = LeanReplBackend(timeout=120, max_heartbeats=1)
+    try:
+        before = run(backend.open(lean_theorem))
+        with caplog.at_level("INFO"):
+            with pytest.raises(CommandRejectedError, match="heartbeat"):
+                run(backend.query("#reduce (List.range 10000).length"))
+        assert run(backend.state()) == before
+        assert "MITIGATION L3 heartbeat_rejection" in caplog.text
+    finally:
+        run(backend.close())
+
+
 def test_foreign_checkpoint_is_rejected(lean_theorem: TheoremIdentity):
     backend = LeanReplBackend(timeout=120)
     other = LeanReplBackend(timeout=120)

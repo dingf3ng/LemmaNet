@@ -154,6 +154,7 @@ def test_factory_builds_lean_from_backend_options(tmp_path):
             "repl_path": str(repl),
             "project_root": str(project),
             "open_timeout": 600,
+            "max_heartbeats": 123_456,
             "automation": "simp_all",
         },
     )
@@ -162,6 +163,7 @@ def test_factory_builds_lean_from_backend_options(tmp_path):
     assert backend._project_root == project
     assert backend._timeout == 45
     assert backend._open_timeout == 600
+    assert backend._max_heartbeats == 123_456
     assert backend.automation_command() == "simp_all"
 
 

@@ -42,6 +42,7 @@ class LeanConfig:
     project_root: Optional[str] = None   # lake project supplying Mathlib
     use_lake: bool = True
     open_timeout: Optional[int] = None   # elaborating imports is far slower
+    max_heartbeats: int = 200_000
     automation: Optional[str] = "aesop"
 
 @dataclass

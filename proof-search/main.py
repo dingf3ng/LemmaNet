@@ -148,6 +148,7 @@ def _backend_options(
         "project_root": args.lean_project or config.lean.project_root,
         "use_lake": config.lean.use_lake,
         "open_timeout": config.lean.open_timeout,
+        "max_heartbeats": config.lean.max_heartbeats,
         "automation": config.lean.automation,
     }
 

@@ -32,6 +32,8 @@ from .prover_backend import (
 logger = setup_logger("LeanReplBackend")
 
 _DEFAULT_AUTOMATION = "aesop"
+_DEFAULT_MAX_HEARTBEATS = 200_000
+_DEFAULT_QUERY_MAX_HEARTBEATS = 50_000
 # `guard_goal_nums` and `skip` are the scope bookkeeping this backend emits
 # itself; they carry no proof content worth replaying as history.
 _STRUCTURAL = re.compile(r"^(?:skip|guard_goal_nums\s+\d+|·|\{|\}|next\b|case\b)")
@@ -74,6 +76,8 @@ class LeanReplBackend(ProverBackend):
         timeout: int = 60,
         open_timeout: int | None = None,
         drain_timeout: float | None = None,
+        max_heartbeats: int = _DEFAULT_MAX_HEARTBEATS,
+        query_max_heartbeats: int | None = None,
         automation: str | None = _DEFAULT_AUTOMATION,
         use_lake: bool = True,
         session_factory: Callable[..., LeanReplSession] = LeanReplSession,
@@ -92,6 +96,15 @@ class LeanReplBackend(ProverBackend):
         self._timeout = timeout
         # Elaborating a file's imports costs far more than one tactic.
         self._drain_timeout = timeout if drain_timeout is None else drain_timeout
+        if max_heartbeats <= 0:
+            raise ValueError("Lean max_heartbeats must be positive")
+        self._max_heartbeats = max_heartbeats
+        query_limit = (
+            _DEFAULT_QUERY_MAX_HEARTBEATS
+            if query_max_heartbeats is None
+            else query_max_heartbeats
+        )
+        self._query_max_heartbeats = min(max_heartbeats, query_limit)
         self._open_timeout = open_timeout if open_timeout is not None else max(timeout, 900)
         self._automation = automation
         self._use_lake = use_lake
@@ -145,6 +158,12 @@ class LeanReplBackend(ProverBackend):
             use_lake=self._use_lake,
         )
 
+    def _bounded_command(self, command: str, *, query: bool = False) -> str:
+        heartbeats = (
+            self._query_max_heartbeats if query else self._max_heartbeats
+        )
+        return f"set_option maxHeartbeats {heartbeats} in\n{command}"
+
     async def _request(
         self, payload: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
@@ -196,7 +215,10 @@ class LeanReplBackend(ProverBackend):
             for revision, command in enumerate(self._commands, 1):
                 replay = await self._run(
                     session.request,
-                    {"tactic": command, "proofState": proof_state},
+                    {
+                        "tactic": self._bounded_command(command),
+                        "proofState": proof_state,
+                    },
                     timeout=self._timeout,
                 )
                 replay_feedback = error_feedback(parse_messages(replay))
@@ -313,7 +335,10 @@ class LeanReplBackend(ProverBackend):
             ))
         try:
             answer = await self._request(
-                {"tactic": command.strip(), "proofState": self._proof_state}
+                {
+                    "tactic": self._bounded_command(command.strip()),
+                    "proofState": self._proof_state,
+                }
             )
         except ProverTimeoutError:
             if self._lifecycle is not LifecycleState.OPEN:
@@ -336,12 +361,17 @@ class LeanReplBackend(ProverBackend):
     ) -> CommandRejectedError | None:
         """Classify a tactic answer, leaving the proof state untouched."""
         if "message" in answer:
+            message = str(answer["message"])
+            self._log_heartbeat_rejection(command, message)
             return CommandRejectedError(command, before, (
-                ProverFeedback(str(answer["message"]), FeedbackSeverity.ERROR),
+                ProverFeedback(message, FeedbackSeverity.ERROR),
             ))
         feedback = parse_messages(answer)
         errors = error_feedback(feedback)
         if errors:
+            self._log_heartbeat_rejection(
+                command, "\n".join(item.message for item in errors)
+            )
             return CommandRejectedError(command, before, errors)
         if answer.get("sorries"):
             # Lean reports no open goals for a sorried state; accepting it would
@@ -360,6 +390,21 @@ class LeanReplBackend(ProverBackend):
                 ),
             ))
         return None
+
+    @staticmethod
+    def _is_heartbeat_error(message: str) -> bool:
+        lowered = message.casefold()
+        return "heartbeat" in lowered and (
+            "maximum" in lowered or "exceeded" in lowered
+        )
+
+    def _log_heartbeat_rejection(self, command: str, message: str) -> None:
+        if self._is_heartbeat_error(message):
+            logger.info(
+                "MITIGATION L3 heartbeat_rejection max_heartbeats=%d command=%r",
+                self._max_heartbeats,
+                command,
+            )
 
     def classify_command(self, command: str) -> CommandKind:
         normalized = command.strip()
@@ -444,23 +489,34 @@ class LeanReplBackend(ProverBackend):
         try:
             if stripped.startswith("#"):
                 answer = await self._request(
-                    {"cmd": stripped, "env": self._environment}
+                    {
+                        "cmd": self._bounded_command(stripped, query=True),
+                        "env": self._environment,
+                    }
                 )
             else:
                 answer = await self._request(
-                    {"tactic": stripped, "proofState": self._proof_state}
+                    {
+                        "tactic": self._bounded_command(stripped, query=True),
+                        "proofState": self._proof_state,
+                    }
                 )
         except ProverTimeoutError:
             if self._lifecycle not in (LifecycleState.OPEN, LifecycleState.COMPLETE):
                 raise
             raise self._timeout_rejection(command, before) from None
         if "message" in answer:
+            message = str(answer["message"])
+            self._log_heartbeat_rejection(command, message)
             raise CommandRejectedError(command, before, (
-                ProverFeedback(str(answer["message"]), FeedbackSeverity.ERROR),
+                ProverFeedback(message, FeedbackSeverity.ERROR),
             ))
         feedback = parse_messages(answer)
         errors = error_feedback(feedback)
         if errors:
+            self._log_heartbeat_rejection(
+                command, "\n".join(item.message for item in errors)
+            )
             raise CommandRejectedError(command, before, errors)
         output = "\n".join(item.message for item in feedback)
         if not output and answer.get("goals") is not None:

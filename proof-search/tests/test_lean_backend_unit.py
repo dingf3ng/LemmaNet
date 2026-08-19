@@ -49,8 +49,13 @@ class FakeSession:
         if "cmd" in payload and payload.get("env") is None:
             return self.script.get("open", OPEN_ANSWER)
         if "cmd" in payload:
-            return self.script.get(payload["cmd"], {"env": 99, "messages": []})
+            command = payload["cmd"]
+            if command.startswith("set_option maxHeartbeats ") and " in\n" in command:
+                command = command.split(" in\n", 1)[1]
+            return self.script.get(command, {"env": 99, "messages": []})
         key = payload["tactic"]
+        if key.startswith("set_option maxHeartbeats ") and " in\n" in key:
+            key = key.split(" in\n", 1)[1]
         if key not in self.script:
             return {"message": f"Lean error:\nunknown tactic {key}"}
         return self.script[key]
@@ -305,6 +310,47 @@ def test_timeout_is_rejected_and_a_wedged_session_restarts_and_replays(
     with pytest.raises(InvalidCheckpointError):
         run(backend.rollback(checkpoint))
     run(backend.close())
+
+def test_tactics_and_queries_are_bounded_by_max_heartbeats(
+    theorem, tmp_path
+):
+    script = {
+        "constructor": {"proofState": 1, "goals": ["⊢ Q", "⊢ P"]},
+        "#check True": {"env": 1, "messages": []},
+        "exact?": {"proofState": 2, "goals": ["⊢ Q"], "messages": []},
+    }
+    backend = build(tmp_path, script)
+    backend._max_heartbeats = 200_000
+    backend._query_max_heartbeats = 50_000
+    run(backend.open(theorem))
+
+    run(backend.apply("constructor"))
+    tactic_request = backend.sessions[0].requests[-1]["tactic"]
+    assert tactic_request == "set_option maxHeartbeats 200000 in\nconstructor"
+
+    run(backend.query("#check True"))
+    environment_request = backend.sessions[0].requests[-1]["cmd"]
+    assert environment_request == "set_option maxHeartbeats 50000 in\n#check True"
+
+    run(backend.query("exact?"))
+    tactic_query = backend.sessions[0].requests[-1]["tactic"]
+    assert tactic_query == "set_option maxHeartbeats 50000 in\nexact?"
+    run(backend.close())
+
+
+def test_heartbeat_exhaustion_is_logged_as_l3_rejection(
+    theorem, tmp_path, caplog
+):
+    backend = build(tmp_path, {
+        "simp": {"message": "Lean error:\nmaximum heartbeats exceeded"}
+    })
+    run(backend.open(theorem))
+    with caplog.at_level("INFO"):
+        with pytest.raises(CommandRejectedError, match="maximum heartbeats"):
+            run(backend.apply("simp"))
+    assert "MITIGATION L3 heartbeat_rejection" in caplog.text
+    run(backend.close())
+
 
 def test_helper_lemma_scope_tracks_the_current_goal_count(theorem, tmp_path):
     script = {"constructor": {"proofState": 1, "goals": ["⊢ Q", "⊢ P"]}}

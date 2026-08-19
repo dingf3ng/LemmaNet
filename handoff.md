@@ -462,6 +462,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: L1/L2 complete. `LeanReplSession` retains one timed-out request and drains its late answer before sending the next request. If the drain exceeds one command-timeout interval, `LeanReplBackend` restarts the REPL, reopens the source, replays the accepted prefix, invalidates checkpoints tied to the dead process, and retries the next request. The original timed-out command is an atomic `CommandRejectedError`. Logs record timeout rejection, drain, restart, and replay time under `MITIGATION L1`/`L2` markers.
 - Regression-first observation: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_lean_backend_unit.py` failed because `drain_timeout` and `LeanReplDrainTimeoutError` did not exist and backend timeouts propagated fatally.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_lean_backend_unit.py` — 23 passed in 0.23s.
-- Last completed round-2 fix: L1/L2.
-- Known failures: none in the focused suite.
-- Exact next task: implement L3 `lean.max_heartbeats`, including query-specific bounds and mitigation logging.
+- 2026-08-19: L3 complete. Lean tactics run under configured `lean.max_heartbeats` (default 200,000); queries use the lower 50,000 bound. Heartbeat errors are atomic rejections and log `MITIGATION L3 heartbeat_rejection`.
+- Regression-first observation: the new injection test saw raw commands, and the real-REPL test initially found that `simp` was too small to exhaust one heartbeat. The final deterministic fixture uses `#reduce (List.range 10000).length`, which returns Lean's native maximum-heartbeats error.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend_unit.py proof-search/tests/test_lean_repl_session_unit.py proof-search/tests/test_cli_backend.py` — 38 passed in 2.79s. `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend.py -k max_heartbeats` — 1 passed, 3 deselected in 8.59s.
+- Last completed round-2 fix: L3.
+- Known failures: none in the focused or L3 integration suite.
+- Exact next task: implement L4 Lean prompt guidance against open-ended `#find` queries.

@@ -47,6 +47,7 @@ def _lean_backend(*, timeout: int, options: Mapping[str, Any]) -> ProverBackend:
         project_root=Path(project_root) if project_root else None,
         timeout=timeout,
         open_timeout=options.get("open_timeout"),
+        max_heartbeats=options.get("max_heartbeats", 200_000),
         automation=options.get("automation", "aesop"),
         use_lake=bool(options.get("use_lake", True)),
     )
