@@ -108,10 +108,16 @@ class ProofController:
         self.context_manager.backend_state = state
 
     def goals(self) -> str:
-        return render_goals(self.state)
+        renderer = getattr(self.context_manager, "render_goals", None)
+        return renderer(self.state) if renderer is not None else render_goals(self.state)
 
     def hypotheses(self) -> str:
-        return render_hypotheses(self.state)
+        renderer = getattr(self.context_manager, "render_hypotheses", None)
+        return (
+            renderer(self.state)
+            if renderer is not None
+            else render_hypotheses(self.state)
+        )
 
     def subgoals(self) -> tuple[Goal, ...]:
         return self.state.goals
@@ -457,9 +463,17 @@ class ProofController:
             tactic,
             before.goals,
             self.state.goals,
-            render_goals(before),
+            (
+                self.context_manager.render_goals(before)
+                if hasattr(self.context_manager, "render_goals")
+                else render_goals(before)
+            ),
             self.goals(),
-            render_hypotheses(before),
+            (
+                self.context_manager.render_hypotheses(before)
+                if hasattr(self.context_manager, "render_hypotheses")
+                else render_hypotheses(before)
+            ),
             self.hypotheses(),
         )
         record["source"] = source

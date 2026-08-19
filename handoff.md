@@ -474,6 +474,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: I2 complete. An Isabelle `apply` timeout calls PIDE `cancel_evaluation`, restores the accepted prefix under a separate 120-second recovery window, and raises atomic `CommandRejectedError`. Recovery failure closes the backend and preserves the fatal timeout. Logs record restore time under `MITIGATION I2`.
 - Regression-first observation: the scripted timeout propagated `ProverTimeoutError` without cancellation. The first real test showed that using the 2-second command deadline for restoration was too short; separating the recovery window made cancel-plus-restore succeed.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend_unit.py proof-search/tests/test_isabelle_theory_unit.py` — 35 passed in 1.19s. `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py -k slow_tactic` — 1 passed, 3 deselected in 32.05s against Isabelle2025-2.
-- Last completed round-2 fix: I2.
-- Known failures: none in the focused Isabelle suites.
-- Exact next task: implement R1 configurable per-goal/per-hypothesis rendering caps and elision/query instrumentation.
+- 2026-08-19: R1 complete. `ablation.max_state_chars` defaults to 12,000 and caps each rendered goal, hypothesis, and global entry with an explicit elision marker directing the model to `query`. Under-cap output remains byte-identical. ContextManager logs each elision, counts elided characters and queries after elision, and emits a final summary.
+- Regression-first observation: rendering functions rejected the new `max_chars` argument and returned the complete 300-character fields.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_rendering.py proof-search/tests/test_context_manager_backend_profiles.py proof-search/tests/test_cli_backend.py` — 41 passed in 2.97s.
+- Last completed round-2 fix: R1.
+- Known failures: none in the focused rendering/prompt/CLI suites.
+- Exact next task: implement A1 `llm.max_cost_usd` with an explicit budget-exhausted terminal outcome.

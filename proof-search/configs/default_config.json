@@ -47,7 +47,8 @@
     "enable_context_search": true,
     "enable_helper_lemma": true,
     "max_context_search": 3,
-    "max_errors": 3
+    "max_errors": 3,
+    "max_state_chars": 12000
   },
   "log_level": "INFO",
   "output_dir": null

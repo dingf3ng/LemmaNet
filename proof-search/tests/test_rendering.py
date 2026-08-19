@@ -99,3 +99,49 @@ def test_render_initial_context_omits_empty_sections():
     rendered = render_initial_context(state)
     assert "Hypotheses:" not in rendered
     assert "Available global declarations:" not in rendered
+
+
+def test_rendering_caps_each_goal_and_hypothesis_with_explicit_marker():
+    events = []
+    hypotheses = (
+        ContextEntry("huge", "H" * 300),
+        ContextEntry("small", "P"),
+    )
+    state = ProofState(
+        theorem(),
+        (Goal(GoalId("g0"), "G" * 300, hypotheses),),
+        ProvingContext(),
+        0,
+    )
+    goals = render_goals(
+        state, max_chars=120, on_elision=lambda kind, count: events.append(
+            (kind, count)
+        )
+    )
+    rendered_hypotheses = render_hypotheses(
+        state, max_chars=120, on_elision=lambda kind, count: events.append(
+            (kind, count)
+        )
+    )
+
+    assert len(goals) <= 120
+    assert "elided" in goals and "use 'query'" in goals
+    huge_line, small_line = rendered_hypotheses.splitlines()
+    assert len(huge_line) <= 120
+    assert "elided" in huge_line and "use 'query'" in huge_line
+    assert small_line == "small : P"
+    assert [kind for kind, _ in events] == ["goal", "hypothesis"]
+
+
+def test_rendering_under_the_cap_is_byte_identical():
+    state = ProofState(
+        theorem(),
+        (Goal(GoalId("g0"), "Q", (ContextEntry("h", "P"),)),),
+        ProvingContext(),
+        0,
+    )
+    assert render_goals(state, max_chars=12000) == render_goals(state)
+    assert render_hypotheses(state, max_chars=12000) == render_hypotheses(state)
+    assert render_initial_context(
+        state, max_chars=12000
+    ) == render_initial_context(state)

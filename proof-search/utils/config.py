@@ -85,6 +85,7 @@ class ProofAgentConfig:
     enable_rollback: bool = True
     max_context_search: int = 3
     max_errors: int = 3
+    max_state_chars: int = 12_000
     
     @classmethod
     def from_file(cls, config_path: str) -> 'ProofAgentConfig':
@@ -126,6 +127,7 @@ class ProofAgentConfig:
             enable_recording=ablation.get("enable_recording", True),
             max_context_search=ablation.get("max_context_search", 3),
             max_errors=ablation.get("max_errors", 3),
+            max_state_chars=ablation.get("max_state_chars", 12_000),
         )
     
     @classmethod

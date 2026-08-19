@@ -7,6 +7,7 @@ Rocq-only extractor, so Lean and Isabelle runs saw "(current theorem not
 found)". These tests are deterministic and make no model requests.
 """
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -174,3 +175,43 @@ def test_context_manager_defaults_to_rocq_when_backend_name_is_omitted(initial_s
         backend=StubProverBackend(), initial_state=initial_state, enable_caching=False,
     )
     assert manager.chat_session.backend_name == "rocq"
+
+
+def test_context_manager_records_elisions_and_following_queries(
+    tmp_path, caplog
+):
+    theorem = TheoremIdentity(
+        SourceLocation(tmp_path / "huge.v", tmp_path), "huge"
+    )
+    state = ProofState(
+        theorem,
+        (
+            Goal(
+                GoalId("g0"),
+                "G" * 400,
+                (ContextEntry("huge", "H" * 400),),
+            ),
+        ),
+        ProvingContext(),
+        0,
+    )
+    manager = ContextManager(
+        backend=StubProverBackend(),
+        initial_state=state,
+        enable_caching=False,
+        max_state_chars=120,
+        history_file=str(tmp_path / "history.json"),
+    )
+
+    with caplog.at_level("INFO"):
+        prompt = manager.build_initial_prompt("")
+    assert prompt.count("use 'query' for details") == 2
+    assert manager.mitigation_statistics()["state_elisions"] == 2
+
+    async def search(_query):
+        return "result", True
+
+    manager._execute_context_search = search
+    asyncio.run(manager.handle_query_call("Search x", "tool-1"))
+    stats = manager.mitigation_statistics()
+    assert stats["queries_after_elision"] == 1

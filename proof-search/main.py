@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from agent.context_manager import ContextManager
 from agent.interactive_session import InteractiveSessionManager
-from agent.proof_controller import ProofController, render_goals, render_hypotheses
+from agent.proof_controller import ProofController
 from backend.coqpyt_backend import discover_theorem_name
 from backend.isabelle_theory import discover_theorem_name as discover_isabelle_theorem_name
 from backend.lean_protocol import discover_theorem_name as discover_lean_theorem_name
@@ -225,6 +225,7 @@ async def initialize_components(
             proof_plan=proof_plan,
             enable_local_session_caching=args.local_session_caching,
             backend_name=backend_name,
+            max_state_chars=config.max_state_chars,
         )
         controller = ProofController(
             backend=backend,
@@ -272,6 +273,7 @@ def log_startup_configuration(
     logger.info("Full path: %s", source)
     logger.info("Target theorem: %s", args.theorem or "auto-detect")
     logger.info("Maximum proof steps: %s", config.coq.max_steps)
+    logger.info("Maximum rendered state characters: %s", config.max_state_chars)
     logger.info("Context search: %s", config.enable_context_search)
     logger.info("Helper lemmas: %s", config.enable_helper_lemma)
     logger.info("Rollback: %s", config.enable_rollback)
@@ -324,14 +326,26 @@ def log_token_statistics(components: Dict[str, Any], logger) -> None:
                 "Cache hit rate: %.1f%%",
                 cached_tokens / prompt_tokens * 100,
             )
+        context_manager = components.get("context_manager")
+        mitigation_stats = getattr(
+            context_manager, "mitigation_statistics", lambda: {}
+        )()
+        if mitigation_stats:
+            logger.info(
+                "MITIGATION R1 summary elisions=%d elided_chars=%d "
+                "queries_after_elision=%d",
+                mitigation_stats.get("state_elisions", 0),
+                mitigation_stats.get("state_elided_chars", 0),
+                mitigation_stats.get("queries_after_elision", 0),
+            )
     except Exception as error:
         logger.warning("Could not retrieve token statistics: %s", error)
 
 
 def print_initial_state(components: Dict[str, Any], logger) -> None:
-    state = components["controller"].state
-    logger.info("Initial goals:\n%s", render_goals(state) or "(complete)")
-    hypotheses = render_hypotheses(state)
+    controller = components["controller"]
+    logger.info("Initial goals:\n%s", controller.goals() or "(complete)")
+    hypotheses = controller.hypotheses()
     if hypotheses:
         logger.info("Initial hypotheses:\n%s", hypotheses)
 

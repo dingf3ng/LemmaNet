@@ -10,7 +10,11 @@ from litellm.exceptions import RateLimitError as LiteLLMRateLimitError
 
 from agent.history_recorder import TacticHistoryManager
 from agent.context_search import ContextSearch
-from agent.rendering import render_initial_context
+from agent.rendering import (
+    render_goals as render_state_goals,
+    render_hypotheses as render_state_hypotheses,
+    render_initial_context,
+)
 from backend.prover_backend import HelperLemmaSpec, ProofState, ProverBackend
 from utils.logger import setup_logger, clean_ansi_codes
 from utils.coq_utils import *
@@ -627,6 +631,7 @@ class ContextManager:
         proof_plan: str = None,
         enable_local_session_caching: bool = False,
         backend_name: str = "rocq",
+        max_state_chars: int = 12_000,
     ):
         self.backend = backend
         self.backend_name = backend_name
@@ -649,6 +654,12 @@ class ContextManager:
         self.current_step = 0
         self.proof_plan = proof_plan
         self.enable_local_session_caching = enable_local_session_caching
+        if max_state_chars < 120:
+            raise ValueError("max_state_chars must be at least 120")
+        self.max_state_chars = max_state_chars
+        self.state_elisions = 0
+        self.state_elided_chars = 0
+        self.queries_after_elision = 0
 
         # Tracks the most recent agent action for explain() / visualizer
         self.last_action_info: Dict[str, Any] = {}
@@ -678,6 +689,36 @@ class ContextManager:
         )
         self.logger.info(f"🤖 Chat session initialized with model: {self.chat_session.model}")
 
+    def _record_state_elision(self, kind: str, elided_chars: int) -> None:
+        self.state_elisions += 1
+        self.state_elided_chars += elided_chars
+        self.logger.info(
+            "MITIGATION R1 state_elision kind=%s elided_chars=%d",
+            kind,
+            elided_chars,
+        )
+
+    def render_goals(self, state: ProofState | None = None) -> str:
+        return render_state_goals(
+            state or self.backend_state,
+            max_chars=self.max_state_chars,
+            on_elision=self._record_state_elision,
+        )
+
+    def render_hypotheses(self, state: ProofState | None = None) -> str:
+        return render_state_hypotheses(
+            state or self.backend_state,
+            max_chars=self.max_state_chars,
+            on_elision=self._record_state_elision,
+        )
+
+    def mitigation_statistics(self) -> dict[str, int]:
+        return {
+            "state_elisions": self.state_elisions,
+            "state_elided_chars": self.state_elided_chars,
+            "queries_after_elision": self.queries_after_elision,
+        }
+
     def build_initial_prompt(self, proof_tree_str: str) -> str:
         """Build the first user prompt from the typed initial `ProofState`.
 
@@ -688,7 +729,11 @@ class ContextManager:
         """
         prompt = "Given the following context, choose the best function call to help complete the proof.\n\n"
         prompt += "## PROOF CONTEXT:\n"
-        prompt += render_initial_context(self.backend_state) + "\n\n"
+        prompt += render_initial_context(
+            self.backend_state,
+            max_chars=self.max_state_chars,
+            on_elision=self._record_state_elision,
+        ) + "\n\n"
 
         # Initial plan: use proof plan if available
         if self.proof_plan:
@@ -717,6 +762,12 @@ class ContextManager:
         
         if not self.enable_context_search:
             return "No results found: 'query' tool not available."
+        if self.state_elisions:
+            self.queries_after_elision += 1
+            self.logger.info(
+                "MITIGATION R1 query_after_elision count=%d",
+                self.queries_after_elision,
+            )
 
         # Execute context search
         search_result, success = await self._execute_context_search(query_content)
