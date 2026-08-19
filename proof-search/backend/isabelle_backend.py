@@ -388,6 +388,33 @@ class IsabelleBackend(ProverBackend):
         self._require("state", LifecycleState.OPEN, LifecycleState.COMPLETE)
         return self._read_state()
 
+    async def _cancel_and_restore(self) -> float:
+        """Cancel PIDE's current evaluation and restore the accepted prefix."""
+        started = time.monotonic()
+
+        async def recover() -> None:
+            from isabelle_mcp.evaluation import cancel_evaluation
+
+            await asyncio.wait_for(
+                cancel_evaluation(self._client), min(self._timeout, 30)
+            )
+            goals, errors = await self._evaluate_on_loop(
+                self._commands, self._revision
+            )
+            if errors:
+                raise ProverProtocolError(
+                    "Isabelle restore reported an error after cancellation"
+                )
+            self._goals = goals
+
+        command_timeout = self._timeout
+        self._timeout = max(command_timeout, 120)
+        try:
+            await _ProverLoop.run(recover(), exclusive=True)
+        finally:
+            self._timeout = command_timeout
+        return time.monotonic() - started
+
     async def apply(self, command: str) -> CommandResult:
         self._require("apply", LifecycleState.OPEN)
         before = self._read_state()
@@ -396,7 +423,25 @@ class IsabelleBackend(ProverBackend):
                 ProverFeedback("empty command", FeedbackSeverity.ERROR),
             ))
         attempt = self._commands + [command.strip()]
-        goals, errors = await self._evaluate(attempt, self._revision + 1)
+        try:
+            goals, errors = await self._evaluate(attempt, self._revision + 1)
+        except (ProverTimeoutError, asyncio.TimeoutError) as timeout_error:
+            try:
+                restore_seconds = await self._cancel_and_restore()
+            except BaseException as restore_error:
+                await self.close()
+                raise timeout_error from restore_error
+            logger.info(
+                "MITIGATION I2 timeout_rejection restore_seconds=%.3f command=%r",
+                restore_seconds,
+                command,
+            )
+            raise CommandRejectedError(command, before, (
+                ProverFeedback(
+                    f"tactic timed out after {self._timeout} seconds",
+                    FeedbackSeverity.ERROR,
+                ),
+            )) from None
         if errors:
             # Restore the accepted prefix so a rejection leaves no trace in the
             # working copy, and keep the goals the caller already saw.

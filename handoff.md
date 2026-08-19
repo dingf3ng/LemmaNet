@@ -471,6 +471,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: I1 complete. Isabelle open scans quoted `./` imports, copies sibling theories transitively into the private workspace, rejects paths escaping the source tree, and logs copied-file count and copy time.
 - Regression-first observation: the new fake-PIDE test opened the main theory but `Helper.thy` was absent from the working directory.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend_unit.py proof-search/tests/test_isabelle_theory_unit.py` — 34 passed in 1.20s. Zero-API preflight `python3 runner.py preflight isabelle sumrange_CumulativeTree_tree_of_arrayqtvc` opened `tree_of_array'vc`, rendered its goal, copied two sibling theories in 0.003s, and used 0 API calls; its expected incomplete interactive exit was 1 after scripted `quit`.
-- Last completed round-2 fix: I1.
-- Known failures: none in the focused Isabelle suite; the preflight is intentionally not a proof run.
-- Exact next task: implement I2 cancel-and-restore for timed-out Isabelle tactic evaluation.
+- 2026-08-19: I2 complete. An Isabelle `apply` timeout calls PIDE `cancel_evaluation`, restores the accepted prefix under a separate 120-second recovery window, and raises atomic `CommandRejectedError`. Recovery failure closes the backend and preserves the fatal timeout. Logs record restore time under `MITIGATION I2`.
+- Regression-first observation: the scripted timeout propagated `ProverTimeoutError` without cancellation. The first real test showed that using the 2-second command deadline for restoration was too short; separating the recovery window made cancel-plus-restore succeed.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend_unit.py proof-search/tests/test_isabelle_theory_unit.py` — 35 passed in 1.19s. `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py -k slow_tactic` — 1 passed, 3 deselected in 32.05s against Isabelle2025-2.
+- Last completed round-2 fix: I2.
+- Known failures: none in the focused Isabelle suites.
+- Exact next task: implement R1 configurable per-goal/per-hypothesis rendering caps and elision/query instrumentation.

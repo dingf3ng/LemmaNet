@@ -14,8 +14,8 @@ import pytest
 
 from backend.prover_backend import (
     CommandKind, CommandRejectedError, HelperLemmaSpec, InvalidCheckpointError,
-    InvalidLifecycleError, LifecycleState, ProverProtocolError, SourceLocation,
-    TheoremIdentity,
+    InvalidLifecycleError, LifecycleState, ProverProtocolError, ProverTimeoutError,
+    SourceLocation, TheoremIdentity,
 )
 
 SOURCE = """theory Demo
@@ -73,6 +73,7 @@ class FakeProver:
         self.clients = []
         self.evaluated = []
         self.queried = []
+        self.cancelled = []
 
     def install(self, monkeypatch):
         prover = self
@@ -121,6 +122,10 @@ class FakeProver:
                 files=[FakeSnapshot(errors=[(line, line)], error_count=1)],
             )
 
+        async def cancel_evaluation(client):
+            prover.cancelled.append(True)
+            return FakeView(status="cancelled")
+
         async def goal(client, path, line):
             key = commands_of(path)
             if key and key[-1] in prover.query_output:
@@ -142,6 +147,7 @@ class FakeProver:
         evaluation = types.ModuleType("isabelle_mcp.evaluation")
         evaluation.evaluate_to = evaluate_to
         evaluation.sync_file_locked = sync_file_locked
+        evaluation.cancel_evaluation = cancel_evaluation
         tools = types.ModuleType("isabelle_mcp.tools")
         goal_module = types.ModuleType("isabelle_mcp.tools.goal")
         goal_module.goal = goal
@@ -248,6 +254,33 @@ def test_rejection_is_atomic_and_restores_the_working_copy(prover, theorem):
     # The failed command is evaluated, then the accepted prefix is restored.
     assert prover.evaluated[-2] == ("apply (rule impI)", "apply nonsense")
     assert prover.evaluated[-1] == ("apply (rule impI)",)
+    run(backend.close())
+
+
+def test_apply_timeout_is_cancelled_restored_and_rejected(
+    prover, theorem, monkeypatch, caplog
+):
+    backend = build()
+    run(backend.open(theorem))
+    run(backend.apply("apply (rule impI)"))
+    before = run(backend.state())
+    evaluate = backend._evaluate
+
+    async def timeout_once(commands, revision):
+        if commands and commands[-1] == "apply slow":
+            raise ProverTimeoutError("evaluation timed out")
+        return await evaluate(commands, revision)
+
+    monkeypatch.setattr(backend, "_evaluate", timeout_once)
+    with caplog.at_level("INFO"):
+        with pytest.raises(CommandRejectedError, match="tactic timed out"):
+            run(backend.apply("apply slow"))
+
+    assert prover.cancelled == [True]
+    assert prover.evaluated[-1] == ("apply (rule impI)",)
+    assert run(backend.state()) == before
+    assert backend.lifecycle is LifecycleState.OPEN
+    assert "MITIGATION I2 timeout_rejection" in caplog.text
     run(backend.close())
 
 

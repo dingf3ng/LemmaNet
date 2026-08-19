@@ -157,6 +157,27 @@ def test_real_backend_contract(demo_theorem: TheoremIdentity, tmp_path: Path):
     assert run(evaluated_without_errors(tmp_path / "Proved.thy", "HOL", ()))
 
 
+def test_slow_tactic_is_cancelled_and_restored(
+    demo_theorem: TheoremIdentity, caplog
+):
+    backend = build(logic="HOL")
+    try:
+        before = run(backend.open(demo_theorem))
+        backend._timeout = 2
+        slow = (
+            "apply (tactic ‹fn st => "
+            "(OS.Process.sleep (Time.fromSeconds 10); Seq.single st)›)"
+        )
+        with caplog.at_level("INFO"):
+            with pytest.raises(CommandRejectedError, match="tactic timed out"):
+                run(backend.apply(slow))
+        assert run(backend.state()) == before
+        assert backend.lifecycle is LifecycleState.OPEN
+        assert "MITIGATION I2 timeout_rejection" in caplog.text
+    finally:
+        run(backend.close())
+
+
 def test_two_sessions_are_live_at_once(demo_theorem: TheoremIdentity):
     """Several open backends must coexist, as they do for Rocq and Lean.
 
