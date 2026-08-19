@@ -174,7 +174,8 @@ class CoqChatSession:
                  enable_rollback=True,
                  enable_helper_lemma=True,
                  enable_local_session_caching=False,
-                 backend_name="rocq"):
+                 backend_name="rocq",
+                 max_cost_usd=None):
 
         raw_model = model or os.getenv("LLM_MODEL", "openai/gpt-4.1")
         # Normalize with provider prefix. Default to OpenAI.
@@ -184,6 +185,9 @@ class CoqChatSession:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
+        if max_cost_usd is not None and max_cost_usd < 0:
+            raise ValueError("max_cost_usd cannot be negative")
+        self.max_cost_usd = max_cost_usd
         self.logger = setup_logger("CoqChatSession")
         self.max_conversation_history = 4
         self.enable_caching = enable_caching
@@ -417,6 +421,13 @@ class CoqChatSession:
 
         return False, response
 
+    @property
+    def cost_budget_exhausted(self) -> bool:
+        return (
+            self.max_cost_usd is not None
+            and self.total_cost >= self.max_cost_usd
+        )
+
     def send_message(self, user_message, role: str = "user", tool_call_id: str = None, should_optimize: bool = False) -> dict:
         """
         Send a message to the OpenAI API and get a response.
@@ -431,6 +442,14 @@ class CoqChatSession:
             Dict for LLM response and token usage.
         """
         
+        if self.cost_budget_exhausted:
+            self.logger.info(
+                "Cost budget exhausted: estimated_cost=%.4f ceiling=%.4f",
+                self.total_cost,
+                self.max_cost_usd,
+            )
+            return {"response": None, "error": "cost budget exhausted"}
+
         # Append to conversation history
         if role == "user":
             self.add_message(role, user_message)
@@ -632,6 +651,7 @@ class ContextManager:
         enable_local_session_caching: bool = False,
         backend_name: str = "rocq",
         max_state_chars: int = 12_000,
+        max_cost_usd: float | None = None,
     ):
         self.backend = backend
         self.backend_name = backend_name
@@ -686,6 +706,7 @@ class ContextManager:
             enable_caching=self.enable_caching,
             enable_local_session_caching=self.enable_local_session_caching,
             backend_name=self.backend_name,
+            max_cost_usd=max_cost_usd,
         )
         self.logger.info(f"🤖 Chat session initialized with model: {self.chat_session.model}")
 
@@ -711,6 +732,9 @@ class ContextManager:
             max_chars=self.max_state_chars,
             on_elision=self._record_state_elision,
         )
+
+    def cost_budget_exhausted(self) -> bool:
+        return self.chat_session.cost_budget_exhausted
 
     def mitigation_statistics(self) -> dict[str, int]:
         return {

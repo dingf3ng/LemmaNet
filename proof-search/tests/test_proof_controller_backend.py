@@ -53,6 +53,7 @@ class DeterministicContextManager:
         self.last_action_info = {}
         self.queries = []
         self.context_search = ContextSearch(backend)
+        self.cost_exhausted = False
 
     def build_initial_prompt(self, _tree):
         return "initial"
@@ -61,6 +62,9 @@ class DeterministicContextManager:
         if not self.decisions:
             return {"type": "tactic", "content": "Abort."}, "call"
         return self.decisions.pop(0), "call"
+
+    def cost_budget_exhausted(self):
+        return self.cost_exhausted
 
     def get_tactic(self, content, _tool_call_id):
         return content
@@ -112,6 +116,18 @@ def make_controller(tmp_path, decisions):
 
 def tactic(command):
     return {"type": "tactic", "content": command}
+
+
+def test_cost_budget_exhaustion_stops_without_applying_next_action(tmp_path):
+    backend, context, controller = make_controller(
+        tmp_path, [tactic("intro H.")]
+    )
+    context.cost_exhausted = True
+
+    assert not run(controller.prove_theorem())
+    assert controller.cost_budget_exhausted
+    assert controller.termination_reason == "cost budget exhausted"
+    assert run(backend.state()).revision == 0
 
 
 def test_controller_construction_requires_backend(tmp_path):

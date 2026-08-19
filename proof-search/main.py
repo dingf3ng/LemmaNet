@@ -226,6 +226,7 @@ async def initialize_components(
             enable_local_session_caching=args.local_session_caching,
             backend_name=backend_name,
             max_state_chars=config.max_state_chars,
+            max_cost_usd=config.llm.max_cost_usd,
         )
         controller = ProofController(
             backend=backend,
@@ -269,6 +270,12 @@ def log_startup_configuration(
     logger.info("Model: %s", config.llm.model)
     logger.info("Temperature: %s", config.llm.temperature)
     logger.info("LLM response caching: %s", config.llm.enable_caching)
+    logger.info(
+        "LLM cost ceiling (USD): %s",
+        config.llm.max_cost_usd
+        if config.llm.max_cost_usd is not None
+        else "off",
+    )
     logger.info("Proof file: %s", source.name)
     logger.info("Full path: %s", source)
     logger.info("Target theorem: %s", args.theorem or "auto-detect")
@@ -419,6 +426,8 @@ async def run_cli(
         exit_code = 0 if result else 1
         if result:
             logger.info("Proof completed successfully")
+        elif controller.cost_budget_exhausted:
+            logger.warning("Cost budget exhausted")
         else:
             logger.warning("Proof incomplete")
         return exit_code

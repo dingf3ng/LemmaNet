@@ -59,6 +59,8 @@ class ProofController:
 
         self.is_successful = False
         self.give_up = False
+        self.cost_budget_exhausted = False
+        self.termination_reason: str | None = None
         self.proof_tree: ProofTree | None = None
         self.global_step_id = 0
         self.gen_step_count = 0
@@ -134,6 +136,8 @@ class ProofController:
 
         self.is_successful = False
         self.give_up = False
+        self.cost_budget_exhausted = False
+        self.termination_reason = None
         self.global_step_id = 0
         self.gen_step_count = 0
         self.successful_tactics = []
@@ -177,6 +181,8 @@ class ProofController:
             message = (
                 "Proof completed"
                 if self.is_successful
+                else "Cost budget exhausted"
+                if self.cost_budget_exhausted
                 else "Max steps reached"
                 if self.gen_step_count >= self.max_steps
                 else "Proof aborted"
@@ -248,6 +254,17 @@ class ProofController:
                 tool_call_id=tool_call_id,
                 tool_success=last_tool_success,
             )
+            budget_check = getattr(
+                self.context_manager, "cost_budget_exhausted", lambda: False
+            )
+            exhausted = (
+                budget_check() if callable(budget_check) else bool(budget_check)
+            )
+            if exhausted:
+                self.cost_budget_exhausted = True
+                self.termination_reason = "cost budget exhausted"
+                self.logger.warning("Cost budget exhausted")
+                break
             if decision is None:
                 consecutive_errors += 1
                 prompt = "Failed to parse the response. Call one available function."
@@ -438,7 +455,11 @@ class ProofController:
             )
             yield self._successful_step(applied_tactic)
 
-        yield {"type": "done", "success": self.is_successful}
+        yield {
+            "type": "done",
+            "success": self.is_successful,
+            "reason": self.termination_reason,
+        }
 
     async def _apply_tactic(self, tactic: str) -> bool:
         """Apply one command and retain typed rejection feedback."""

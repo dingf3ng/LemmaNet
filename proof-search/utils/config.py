@@ -14,6 +14,7 @@ class LLMConfig:
     api_base: Optional[str] = None
     timeout: int = 30
     enable_caching: bool = True
+    max_cost_usd: Optional[float] = None
 
 @dataclass
 class CoqConfig:

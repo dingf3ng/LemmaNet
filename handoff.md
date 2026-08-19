@@ -477,6 +477,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: R1 complete. `ablation.max_state_chars` defaults to 12,000 and caps each rendered goal, hypothesis, and global entry with an explicit elision marker directing the model to `query`. Under-cap output remains byte-identical. ContextManager logs each elision, counts elided characters and queries after elision, and emits a final summary.
 - Regression-first observation: rendering functions rejected the new `max_chars` argument and returned the complete 300-character fields.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_rendering.py proof-search/tests/test_context_manager_backend_profiles.py proof-search/tests/test_cli_backend.py` — 41 passed in 2.97s.
-- Last completed round-2 fix: R1.
-- Known failures: none in the focused rendering/prompt/CLI suites.
-- Exact next task: implement A1 `llm.max_cost_usd` with an explicit budget-exhausted terminal outcome.
+- 2026-08-19: A1 complete. Optional `llm.max_cost_usd` defaults off. At the ceiling the chat session makes no further model request; after a call crosses it, the controller stops before applying that response and reports `cost budget exhausted` as a terminal budget outcome rather than an error.
+- Regression-first observation: CoqChatSession rejected the new configuration argument, and ProofController had no budget-exhausted state and applied the next tactic.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_context_manager_backend_profiles.py proof-search/tests/test_proof_controller_backend.py proof-search/tests/test_cli_backend.py proof-search/tests/test_rendering.py` — 50 passed in 3.03s.
+- Last completed round-2 fix: A1. All fixes required before the next experiment are implemented.
+- Known failures: none in the focused agent/config suites.
+- Exact next task: run the full non-integration suite, changed-backend integration suites, and round-two experiment preflight.

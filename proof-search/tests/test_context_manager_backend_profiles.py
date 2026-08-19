@@ -41,6 +41,22 @@ def test_every_backend_has_a_distinct_profile(backend_name):
     assert profile.helper_lemma_native
 
 
+def test_chat_session_stops_before_calling_model_at_cost_ceiling(monkeypatch):
+    session = CoqChatSession(
+        max_cost_usd=1.0, enable_local_session_caching=False
+    )
+    session.total_cost = 1.01
+
+    def unexpected_call(**_kwargs):
+        raise AssertionError("model call crossed the configured cost ceiling")
+
+    monkeypatch.setattr("agent.context_manager.litellm.completion", unexpected_call)
+    result = session.send_message("continue")
+
+    assert result["error"] == "cost budget exhausted"
+    assert session.cost_budget_exhausted
+
+
 def test_profiles_are_actually_different_across_backends():
     names = {profile.display_name for profile in BACKEND_PROMPT_PROFILES.values()}
     assert len(names) == len(BACKEND_PROMPT_PROFILES)
