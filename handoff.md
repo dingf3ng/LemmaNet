@@ -480,6 +480,7 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: A1 complete. Optional `llm.max_cost_usd` defaults off. At the ceiling the chat session makes no further model request; after a call crosses it, the controller stops before applying that response and reports `cost budget exhausted` as a terminal budget outcome rather than an error.
 - Regression-first observation: CoqChatSession rejected the new configuration argument, and ProofController had no budget-exhausted state and applied the next tactic.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_context_manager_backend_profiles.py proof-search/tests/test_proof_controller_backend.py proof-search/tests/test_cli_backend.py proof-search/tests/test_rendering.py` — 50 passed in 3.03s.
-- Last completed round-2 fix: A1. All fixes required before the next experiment are implemented.
-- Known failures: none in the focused agent/config suites.
-- Exact next task: run the full non-integration suite, changed-backend integration suites, and round-two experiment preflight.
+- 2026-08-19 milestone verification: `PYTHONPATH=proof-search pytest -q -m 'not integration and not live_api' proof-search/tests` — 166 passed, 48 deselected in 4.77s (one pre-existing PytestReturnNotNoneWarning). `PYTHONPATH=proof-search pytest -q proof-search/tests/test_lean_backend.py` — 4 passed in 62.32s. `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend.py` — 3 passed, 1 skipped in 153.46s; only the two-concurrent-session test skipped because it needs about 4,400 MB and 3,677 MB was available. Deterministic real Rocq workflows — 2 passed in 18.39s.
+- Last completed round-2 fix: A1. All required fixes and milestone-wide verification are complete.
+- Known failures: none. One Isabelle concurrency integration test is environment-skipped for documented memory headroom.
+- Exact next task: prepare the paired experiment configuration/runner, build Part B targets, and run zero-API preflight.
