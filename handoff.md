@@ -468,6 +468,9 @@ For later milestones, record the date, container command, result, and relevant s
 - 2026-08-19: L4 complete. The Lean profile now prefers `exact?`, `apply?`, `#check`, and scoped `open ... in #check`; it warns that open-ended `#find` can be slow and may be rejected.
 - Regression-first observation: the new profile test failed because the prompt presented `#find` first and had no slowness warning.
 - Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_context_manager_backend_profiles.py` — 15 passed in 2.13s.
-- Last completed round-2 fix: L4.
-- Known failures: none in the focused Lean suites.
-- Exact next task: implement I1 transitive copying for Isabelle same-directory `./` imports.
+- 2026-08-19: I1 complete. Isabelle open scans quoted `./` imports, copies sibling theories transitively into the private workspace, rejects paths escaping the source tree, and logs copied-file count and copy time.
+- Regression-first observation: the new fake-PIDE test opened the main theory but `Helper.thy` was absent from the working directory.
+- Verification: `PYTHONPATH=proof-search pytest -q proof-search/tests/test_isabelle_backend_unit.py proof-search/tests/test_isabelle_theory_unit.py` — 34 passed in 1.20s. Zero-API preflight `python3 runner.py preflight isabelle sumrange_CumulativeTree_tree_of_arrayqtvc` opened `tree_of_array'vc`, rendered its goal, copied two sibling theories in 0.003s, and used 0 API calls; its expected incomplete interactive exit was 1 after scripted `quit`.
+- Last completed round-2 fix: I1.
+- Known failures: none in the focused Isabelle suite; the preflight is intentionally not a proof run.
+- Exact next task: implement I2 cancel-and-restore for timed-out Isabelle tactic evaluation.

@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import tempfile
+import time
 import threading
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -21,7 +23,8 @@ from typing import Any, Callable, Sequence
 from utils.logger import setup_logger
 from .isabelle_theory import (
     TheoremRegion, discover_theorem_name, is_terminal_command, locate_theorem,
-    render_certificate, render_working_copy, rename_theory,
+    relative_theory_imports, render_certificate, render_working_copy,
+    rename_theory,
 )
 from .prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
@@ -204,6 +207,11 @@ class IsabelleBackend(ProverBackend):
         self._working_text = working_text
         self._region = region
         self._theorem = theorem
+        copied = self._copy_relative_imports(source, working_path.parent)
+        if copied:
+            logger.info(
+                "MITIGATION I1 sibling_imports copied=%d", copied
+            )
 
         client = self._build_client()
         self._client = client
@@ -224,6 +232,42 @@ class IsabelleBackend(ProverBackend):
         except BaseException:
             await self.close()
             raise
+
+    @staticmethod
+    def _copy_relative_imports(source: Path, destination: Path) -> int:
+        """Copy transitive `./` imports beside the private working theory."""
+        root = source.parent.resolve()
+        pending = [source.resolve()]
+        copied: set[Path] = set()
+        started = time.monotonic()
+        while pending:
+            current = pending.pop()
+            text = current.read_text(encoding="utf-8")
+            for relative in relative_theory_imports(text):
+                imported = (current.parent / relative).resolve()
+                try:
+                    target_relative = imported.relative_to(root)
+                except ValueError as error:
+                    raise ProverProtocolError(
+                        f"relative Isabelle import escapes source directory: {relative}"
+                    ) from error
+                if not imported.is_file():
+                    raise ProverProtocolError(
+                        f"relative Isabelle import does not exist: {imported}"
+                    )
+                if imported in copied:
+                    continue
+                target = destination / target_relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(imported, target)
+                copied.add(imported)
+                pending.append(imported)
+        if copied:
+            logger.info(
+                "MITIGATION I1 sibling_import_copy copy_seconds=%.3f",
+                time.monotonic() - started,
+            )
+        return len(copied)
 
     @staticmethod
     async def _start(client: Any) -> None:

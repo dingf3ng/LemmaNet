@@ -402,6 +402,40 @@ def test_invalid_lifecycle_calls_and_idempotent_close(prover, theorem, tmp_path)
         run(backend.state())
 
 
+def test_open_copies_relative_sibling_imports_transitively(
+    prover, tmp_path
+):
+    source = tmp_path / "Demo.thy"
+    source.write_text(
+        SOURCE.replace("imports Main", 'imports "./Helper"'),
+        encoding="utf-8",
+    )
+    helper = tmp_path / "Helper.thy"
+    helper.write_text(
+        'theory Helper\n  imports "./Nested"\nbegin\nend\n',
+        encoding="utf-8",
+    )
+    nested = tmp_path / "Nested.thy"
+    nested.write_text(
+        "theory Nested\n  imports Main\nbegin\nend\n",
+        encoding="utf-8",
+    )
+    identity = TheoremIdentity(
+        SourceLocation(source, tmp_path), "demo_theorem"
+    )
+    backend = build()
+    run(backend.open(identity))
+    working_directory = backend._working_path.parent
+    assert (working_directory / "Helper.thy").read_text(encoding="utf-8") == (
+        helper.read_text(encoding="utf-8")
+    )
+    assert (working_directory / "Nested.thy").read_text(encoding="utf-8") == (
+        nested.read_text(encoding="utf-8")
+    )
+    assert source.read_text(encoding="utf-8").startswith("theory Demo")
+    run(backend.close())
+
+
 def test_close_releases_the_working_directory(prover, theorem):
     backend = build()
     run(backend.open(theorem))

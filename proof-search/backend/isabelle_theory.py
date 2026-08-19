@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 from .prover_backend import ProverProtocolError
@@ -21,6 +22,7 @@ _DECLARATION = re.compile(
     r"(?P<name>[A-Za-z_][A-Za-z0-9_'.]*)\s*:"
 )
 _UNFINISHED = re.compile(r"^\s*(?:sorry|oops)\s*$")
+_RELATIVE_IMPORT = re.compile(r'"(?P<path>\./[^"]+)"')
 # `done` closes an apply-script; `by`/`qed` close a structured proof.
 _TERMINAL = ("done", "qed", "by ", "by(", "..")
 
@@ -56,6 +58,17 @@ def rename_theory(source: str, new_name: str) -> str:
     if match is None:
         raise ProverProtocolError("no Isabelle `theory` header found")
     return source[:match.start()] + f"theory {new_name}" + source[match.end():]
+
+
+def relative_theory_imports(source: str) -> tuple[Path, ...]:
+    """Return quoted `./` theory imports as relative `.thy` paths."""
+    paths = []
+    for match in _RELATIVE_IMPORT.finditer(source):
+        path = Path(match.group("path")[2:])
+        if path.suffix != ".thy":
+            path = path.with_suffix(".thy")
+        paths.append(path)
+    return tuple(paths)
 
 
 def declarations(source: str) -> tuple[tuple[str, int], ...]:
