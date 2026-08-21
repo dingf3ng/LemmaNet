@@ -6,7 +6,7 @@ import sys
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.coqpyt_session import CoqPytSession  # noqa: E402
+from backend.rocq.session import CoqPytSession  # noqa: E402
 
 
 class _FakeProofFile:

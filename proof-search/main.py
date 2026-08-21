@@ -16,9 +16,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from agent.context_manager import ContextManager
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController
-from backend.coqpyt_backend import discover_theorem_name
-from backend.isabelle_theory import discover_theorem_name as discover_isabelle_theorem_name
-from backend.lean_protocol import discover_theorem_name as discover_lean_theorem_name
+from backend.rocq import discover_theorem_name
+from backend.isabelle import discover_theorem_name as discover_isabelle_theorem_name
+from backend.lean import discover_theorem_name as discover_lean_theorem_name
 from backend.factory import SUPPORTED_BACKENDS, create_backend
 from backend.prover_backend import (
     ProverBackend,

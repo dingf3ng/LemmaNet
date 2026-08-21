@@ -10,7 +10,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.coqpyt_session import CoqPytSession
+from backend.rocq.session import CoqPytSession
 
 def test_coqpyt_session_initialization():
     """Test CoqPytSession initialization with full query command testing."""

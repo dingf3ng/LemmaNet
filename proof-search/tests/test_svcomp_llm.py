@@ -11,7 +11,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 import logging
 
-from backend.coqpyt_session import CoqPytSession
+from backend.rocq.session import CoqPytSession
 from agent.context_manager import ContextManager
 from agent.proof_controller import ProofController
 from utils.config import ProofAgentConfig

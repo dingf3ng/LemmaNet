@@ -200,7 +200,7 @@ def theorem(tmp_path: Path) -> TheoremIdentity:
 
 
 def build():
-    from backend.isabelle_backend import IsabelleBackend
+    from backend.isabelle.backend import IsabelleBackend
     return IsabelleBackend(logic="HOL", timeout=30)
 
 
@@ -559,7 +559,7 @@ def test_open_waits_for_a_slow_evaluation_to_finish(prover, theorem, monkeypatch
 
     evaluation.evaluate_to = slow_evaluate
     evaluation.evaluation_status = evaluation_status
-    monkeypatch.setattr("backend.isabelle_backend._EVALUATION_POLL_SECONDS", 0.01)
+    monkeypatch.setattr("backend.isabelle.backend._EVALUATION_POLL_SECONDS", 0.01)
     backend = build()
     try:
         state = run(backend.open(theorem))
@@ -571,7 +571,7 @@ def test_open_waits_for_a_slow_evaluation_to_finish(prover, theorem, monkeypatch
 
 
 def test_a_never_finishing_evaluation_times_out(prover, theorem, monkeypatch):
-    from backend.isabelle_backend import IsabelleBackend
+    from backend.isabelle.backend import IsabelleBackend
     from backend.prover_backend import ProverTimeoutError
 
     evaluation = sys.modules["isabelle_mcp.evaluation"]
@@ -585,7 +585,7 @@ def test_a_never_finishing_evaluation_times_out(prover, theorem, monkeypatch):
 
     evaluation.evaluate_to = never_done
     evaluation.evaluation_status = still_running
-    monkeypatch.setattr("backend.isabelle_backend._EVALUATION_POLL_SECONDS", 0.01)
+    monkeypatch.setattr("backend.isabelle.backend._EVALUATION_POLL_SECONDS", 0.01)
     backend = IsabelleBackend(logic="HOL", timeout=1)
     try:
         with pytest.raises(ProverTimeoutError):

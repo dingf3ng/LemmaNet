@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.logger import setup_logger
-from .lean_protocol import (
+from .protocol import (
     DeclarationSpan, SorryGoal, error_feedback, parse_goals, parse_messages,
     parse_sorries, render_certificate, select_sorry, source_declarations,
 )
-from .lean_repl_session import LeanReplDrainTimeoutError, LeanReplSession
-from .prover_backend import (
+from .repl_session import LeanReplDrainTimeoutError, LeanReplSession
+from ..prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, HelperLemmaCommands, HelperLemmaSpec,
     InvalidCheckpointError, InvalidLifecycleError, LifecycleState, ProofState,

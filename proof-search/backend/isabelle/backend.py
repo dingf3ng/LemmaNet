@@ -21,12 +21,12 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from utils.logger import setup_logger
-from .isabelle_theory import (
+from .theory import (
     TheoremRegion, discover_theorem_name, is_terminal_command, locate_theorem,
     relative_theory_imports, render_certificate, render_working_copy,
     rename_theory,
 )
-from .prover_backend import (
+from ..prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     ContextEntry, FeedbackSeverity, Goal, GoalId, HelperLemmaCommands, HelperLemmaSpec,
     InvalidCheckpointError, InvalidLifecycleError, LifecycleState, ProofState,

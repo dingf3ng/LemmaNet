@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .coqpyt_session import CoqPytSession
-from .prover_backend import (
+from .session import CoqPytSession
+from ..prover_backend import (
     BackendCapabilities, Checkpoint, CommandKind, CommandRejectedError, CommandResult,
     HelperLemmaCommands, HelperLemmaSpec,
     ContextEntry, FeedbackSeverity, Goal, GoalId, InvalidCheckpointError, InvalidLifecycleError,

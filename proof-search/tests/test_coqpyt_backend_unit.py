@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.coqpyt_session import CoqPytSession
-from backend.coqpyt_backend import CoqLibraryPath, CoqPytBackend
+from backend.rocq.session import CoqPytSession
+from backend.rocq.backend import CoqLibraryPath, CoqPytBackend
 from backend.prover_backend import (
     Checkpoint, CommandKind, CommandRejectedError, HelperLemmaSpec,
     InvalidCheckpointError, InvalidLifecycleError, LifecycleState,

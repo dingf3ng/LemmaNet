@@ -11,7 +11,7 @@ import pytest
 
 from agent.context_manager import ContextManager
 from agent.proof_controller import ProofController
-from backend.coqpyt_backend import CoqLibraryPath, CoqPytBackend
+from backend.rocq.backend import CoqLibraryPath, CoqPytBackend
 from backend.prover_backend import SourceLocation, TheoremIdentity
 
 pytestmark = pytest.mark.integration

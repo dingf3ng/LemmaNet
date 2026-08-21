@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from backend.lean_backend import LeanReplBackend
-from backend.lean_repl_session import LeanReplDrainTimeoutError
+from backend.lean.backend import LeanReplBackend
+from backend.lean.repl_session import LeanReplDrainTimeoutError
 from backend.prover_backend import (
     CommandKind, CommandRejectedError, HelperLemmaSpec, InvalidCheckpointError,
     InvalidLifecycleError, LifecycleState, ProverProtocolError, ProverTimeoutError,

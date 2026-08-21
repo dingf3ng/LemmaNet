@@ -77,7 +77,7 @@ def demo_theorem(tmp_path: Path) -> TheoremIdentity:
 
 
 def build(**options):
-    from backend.isabelle_backend import IsabelleBackend
+    from backend.isabelle.backend import IsabelleBackend
     return IsabelleBackend(timeout=300, **options)
 
 

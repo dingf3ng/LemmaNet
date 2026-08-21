@@ -19,7 +19,7 @@ from agent import visualizer
 from agent.context_manager import ContextManager
 from agent.interactive_session import InteractiveSessionManager
 from agent.proof_controller import ProofController
-from backend.coqpyt_backend import CoqPytBackend
+from backend.rocq.backend import CoqPytBackend
 from backend.prover_backend import (
     HelperLemmaSpec,
     SourceLocation,

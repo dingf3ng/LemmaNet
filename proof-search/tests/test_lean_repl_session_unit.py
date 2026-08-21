@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from backend.lean_repl_session import LeanReplSession
+from backend.lean.repl_session import LeanReplSession
 from backend.prover_backend import ProverTimeoutError
 
 

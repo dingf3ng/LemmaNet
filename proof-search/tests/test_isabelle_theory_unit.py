@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.isabelle_theory import (
+from backend.isabelle.theory import (
     declarations, discover_theorem_name, is_terminal_command, locate_theorem,
     render_certificate, render_working_copy, rename_theory, theory_name,
 )

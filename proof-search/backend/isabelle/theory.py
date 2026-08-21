@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from .prover_backend import ProverProtocolError
+from ..prover_backend import ProverProtocolError
 
 _THEORY_HEADER = re.compile(r"(?m)^\s*theory\s+(?P<name>\S+)")
 # Isabelle names allow primes and underscores, and the declaration ends at the

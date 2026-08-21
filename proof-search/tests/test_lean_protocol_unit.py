@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.lean_protocol import (
+from backend.lean.protocol import (
     Position, SorryGoal, declaration_spans, discover_theorem_name, goal_case_tag,
     parse_goal, parse_goals, parse_messages, parse_sorries, render_certificate,
     select_declaration, select_sorry, source_declarations,

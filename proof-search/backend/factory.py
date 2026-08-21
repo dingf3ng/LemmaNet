@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .coqpyt_backend import CoqLibraryPath, CoqPytBackend
-from .isabelle_backend import IsabelleBackend
-from .lean_backend import LeanReplBackend
+from .rocq import CoqLibraryPath, CoqPytBackend
+from .isabelle import IsabelleBackend
+from .lean import LeanReplBackend
 from .prover_backend import ProverBackend
 
 

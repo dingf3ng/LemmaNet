@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
-from .prover_backend import (
+from ..prover_backend import (
     ContextEntry, FeedbackSeverity, Goal, GoalId, ProverFeedback,
     ProverProtocolError,
 )

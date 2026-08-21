@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.coqpyt_backend import CoqPytBackend
+from backend.rocq.backend import CoqPytBackend
 from backend.prover_backend import (
     CommandRejectedError, LifecycleState,
     SourceLocation, TheoremIdentity,

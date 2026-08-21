@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from utils.logger import setup_logger
-from .prover_backend import ProverProtocolError, ProverTimeoutError
+from ..prover_backend import ProverProtocolError, ProverTimeoutError
 
 logger = setup_logger("LeanReplSession")
 

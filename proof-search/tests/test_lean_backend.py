@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.lean_backend import LeanReplBackend, default_repl_path
+from backend.lean.backend import LeanReplBackend, default_repl_path
 from backend.prover_backend import (
     CommandRejectedError, HelperLemmaSpec, InvalidCheckpointError, LifecycleState,
     SourceLocation, TheoremIdentity,

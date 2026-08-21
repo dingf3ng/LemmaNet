@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent.proof_controller import ProofController
-from backend.coqpyt_backend import CoqPytBackend
+from backend.rocq.backend import CoqPytBackend
 from backend.prover_backend import SourceLocation, TheoremIdentity
 
 pytestmark = pytest.mark.integration

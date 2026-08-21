@@ -1,4 +1,4 @@
-"""Internal synchronous CoqPyt session used by the Rocq backend."""
+"""Internal synchronous CoqPyt session used by the Rocq backend package."""
 
 import os
 import re

@@ -5,7 +5,7 @@ from pathlib import Path
 # Add the parent directory to Python path so we can import backend modules
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from backend.coqpyt_session import CoqPytSession
+from backend.rocq.session import CoqPytSession
 
 
 if __name__ == "__main__":

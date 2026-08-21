@@ -59,7 +59,7 @@ def rocq_case() -> ProverCase:
             pytest.skip("coq-lsp and coqc are required")
 
     def build():
-        from backend.coqpyt_backend import CoqPytBackend
+        from backend.rocq.backend import CoqPytBackend
         return CoqPytBackend(timeout=60)
 
     return ProverCase(
@@ -84,14 +84,14 @@ def rocq_case() -> ProverCase:
 
 def lean_case() -> ProverCase:
     def require():
-        from backend.lean_backend import default_repl_path
+        from backend.lean.backend import default_repl_path
         if default_repl_path() is None:
             pytest.skip("the Lean REPL is required")
         if shutil.which("lake") is None or not LEAN_PROJECT.is_dir():
             pytest.skip(f"lake and the Lean project {LEAN_PROJECT} are required")
 
     def build():
-        from backend.lean_backend import LeanReplBackend
+        from backend.lean.backend import LeanReplBackend
         return LeanReplBackend(timeout=120)
 
     return ProverCase(
@@ -121,7 +121,7 @@ def isabelle_case() -> ProverCase:
         pytest.importorskip("isabelle_mcp", reason="isabelle-mcp is required")
 
     def build():
-        from backend.isabelle_backend import IsabelleBackend
+        from backend.isabelle.backend import IsabelleBackend
         return IsabelleBackend(logic="HOL", timeout=300)
 
     return ProverCase(

@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import pytest
 
 import main
-from backend.coqpyt_backend import CoqPytBackend
-from backend.isabelle_backend import IsabelleBackend
-from backend.lean_backend import LeanReplBackend
+from backend.rocq.backend import CoqPytBackend
+from backend.isabelle.backend import IsabelleBackend
+from backend.lean.backend import LeanReplBackend
 from backend.factory import UnknownBackendError, create_backend
 from tests.stub_backend import StubProverBackend
 from backend.prover_backend import LifecycleState
