@@ -47,6 +47,10 @@ class FakeGoalState:
     subgoals: list = field(default_factory=list)
 
 
+class FakeIsabelleToolError(Exception):
+    pass
+
+
 class FakeProver:
     """Scripted Isabelle: maps a proof script to goals or an error."""
 
@@ -74,6 +78,7 @@ class FakeProver:
         self.evaluated = []
         self.queried = []
         self.cancelled = []
+        self.fail_next_evaluation_for: tuple[str, ...] | None = None
 
     def install(self, monkeypatch):
         prover = self
@@ -112,6 +117,11 @@ class FakeProver:
         async def evaluate_to(client, path, line):
             key = commands_of(path)
             prover.evaluated.append(key)
+            if key == prover.fail_next_evaluation_for:
+                prover.fail_next_evaluation_for = None
+                raise FakeIsabelleToolError(
+                    "The Isabelle server exited before the LSP handshake."
+                )
             if key and key[-1] in prover.query_output:
                 # A diagnostic command evaluates cleanly on top of the proof.
                 return FakeView(files=[FakeSnapshot()])
@@ -155,6 +165,8 @@ class FakeProver:
         output_module.command_output = command_output
         utils = types.ModuleType("isabelle_mcp.utils")
         utils.MCPLine = int
+        utils_core = types.ModuleType("isabelle_mcp.utils.core")
+        utils_core.IsabelleToolError = FakeIsabelleToolError
         for name, module in {
             "isabelle_mcp": package,
             "isabelle_mcp.lsp_client": lsp,
@@ -163,6 +175,7 @@ class FakeProver:
             "isabelle_mcp.tools.goal": goal_module,
             "isabelle_mcp.tools.command_output": output_module,
             "isabelle_mcp.utils": utils,
+            "isabelle_mcp.utils.core": utils_core,
         }.items():
             monkeypatch.setitem(sys.modules, name, module)
         return FakeClient
@@ -238,6 +251,28 @@ def test_apply_advances_and_branches(prover, theorem):
     assert first.revision == 1
     branched = run(backend.apply("apply (rule conjI)")).state
     assert [goal.conclusion for goal in branched.goals] == ["P ∧ Q ⟹ Q", "P ∧ Q ⟹ P"]
+    run(backend.close())
+
+
+def test_apply_restarts_a_dead_prover_and_replays_the_prefix(
+    prover, theorem, caplog
+):
+    backend = build()
+    run(backend.open(theorem))
+    run(backend.apply("apply (rule impI)"))
+    prover.fail_next_evaluation_for = (
+        "apply (rule impI)", "apply (rule conjI)"
+    )
+
+    with caplog.at_level("INFO"):
+        branched = run(backend.apply("apply (rule conjI)")).state
+
+    assert [goal.conclusion for goal in branched.goals] == [
+        "P ∧ Q ⟹ Q", "P ∧ Q ⟹ P",
+    ]
+    assert len(prover.clients) == 2
+    assert prover.clients[0].shut_down
+    assert "MITIGATION I3 evaluation_restart" in caplog.text
     run(backend.close())
 
 
@@ -369,6 +404,28 @@ def test_query_reports_an_invalid_command_and_restores_the_proof(prover, theorem
         run(backend.query("thm no_such_fact"))
     assert run(backend.state()) == before
     assert prover.evaluated[-1] == ("apply (rule impI)",)
+    run(backend.close())
+
+
+def test_query_restarts_a_dead_prover_and_restores_the_proof(
+    prover, theorem, caplog
+):
+    backend = build()
+    run(backend.open(theorem))
+    run(backend.apply("apply (rule impI)"))
+    before = run(backend.state())
+    prover.fail_next_evaluation_for = ("apply (rule impI)",)
+
+    with caplog.at_level("INFO"):
+        result = run(backend.query("thm conjI"))
+
+    assert "?P ∧ ?Q" in result.output
+    assert run(backend.state()) == before
+    assert len(prover.clients) == 2
+    assert prover.clients[0].shut_down
+    assert prover.clients[1].started
+    assert prover.clients[1].initialized
+    assert "MITIGATION I3 query_restart" in caplog.text
     run(backend.close())
 
 

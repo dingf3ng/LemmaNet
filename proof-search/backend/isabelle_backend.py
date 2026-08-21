@@ -284,6 +284,45 @@ class IsabelleBackend(ProverBackend):
             if kill is not None:
                 kill()
 
+    @staticmethod
+    def _is_client_failure(error: BaseException) -> bool:
+        """Return whether Isabelle-MCP reports a dead or unusable client."""
+        try:
+            from isabelle_mcp.utils.core import IsabelleToolError
+        except ImportError:
+            return False
+        return isinstance(error, IsabelleToolError)
+
+    async def _restart_and_restore(self) -> float:
+        """Replace a dead client and replay the accepted proof prefix."""
+        started = time.monotonic()
+
+        async def restart() -> None:
+            previous = self._client
+            self._client = None
+            if previous is not None:
+                await self._stop(previous)
+
+            replacement = self._build_client()
+            self._client = replacement
+            try:
+                await self._start(replacement)
+                goals, errors = await self._evaluate_on_loop(
+                    self._commands, self._revision
+                )
+                if errors:
+                    raise ProverProtocolError(
+                        "Isabelle restart could not restore the accepted proof"
+                    )
+            except BaseException:
+                await self._stop(replacement)
+                self._client = None
+                raise
+            self._goals = goals
+
+        await _ProverLoop.run(restart(), exclusive=True)
+        return time.monotonic() - started
+
     def _write_working_copy(self, commands: Sequence[str]) -> int:
         assert self._working_text is not None and self._region is not None
         assert self._working_path is not None
@@ -301,9 +340,36 @@ class IsabelleBackend(ProverBackend):
         This does not change the backend's own state, so a caller can evaluate
         a candidate proof and discard the result.
         """
-        return await _ProverLoop.run(
-            self._evaluate_on_loop(commands, revision), exclusive=True
+        try:
+            return await _ProverLoop.run(
+                self._evaluate_on_loop(commands, revision), exclusive=True
+            )
+        except BaseException as error:
+            if not self._is_client_failure(error):
+                raise
+
+        try:
+            restart_seconds = await self._restart_and_restore()
+        except BaseException as restart_error:
+            await self.close()
+            raise ProverProtocolError(
+                "Isabelle evaluation failed and the prover could not be restarted"
+            ) from restart_error
+        logger.info(
+            "MITIGATION I3 evaluation_restart restore_seconds=%.3f",
+            restart_seconds,
         )
+        try:
+            return await _ProverLoop.run(
+                self._evaluate_on_loop(commands, revision), exclusive=True
+            )
+        except BaseException as retry_error:
+            if not self._is_client_failure(retry_error):
+                raise
+            await self.close()
+            raise ProverProtocolError(
+                "Isabelle evaluation failed after restarting the prover"
+            ) from retry_error
 
     async def _evaluate_on_loop(
         self, commands: Sequence[str], revision: int
@@ -530,9 +596,36 @@ class IsabelleBackend(ProverBackend):
             raise CommandRejectedError(command, before, (
                 ProverFeedback("empty query", FeedbackSeverity.ERROR),
             ))
-        return await _ProverLoop.run(
-            self._query_on_loop(command, stripped, before), exclusive=True
+        try:
+            return await _ProverLoop.run(
+                self._query_on_loop(command, stripped, before), exclusive=True
+            )
+        except BaseException as error:
+            if not self._is_client_failure(error):
+                raise
+
+        try:
+            restart_seconds = await self._restart_and_restore()
+        except BaseException as restart_error:
+            await self.close()
+            raise ProverProtocolError(
+                "Isabelle query failed and the prover could not be restarted"
+            ) from restart_error
+        logger.info(
+            "MITIGATION I3 query_restart restore_seconds=%.3f",
+            restart_seconds,
         )
+        try:
+            return await _ProverLoop.run(
+                self._query_on_loop(command, stripped, before), exclusive=True
+            )
+        except BaseException as retry_error:
+            if not self._is_client_failure(retry_error):
+                raise
+            await self.close()
+            raise ProverProtocolError(
+                "Isabelle query failed after restarting the prover"
+            ) from retry_error
 
     async def _query_on_loop(
         self, command: str, stripped: str, before: ProofState
