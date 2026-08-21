@@ -78,9 +78,6 @@ class DeterministicContextManager:
         self.chat_session.current_plan = content
         return "plan recorded"
 
-    def should_give_up(self):
-        return False
-
     def handle_helper_lemma_call(self, content, _tool_call_id):
         return HelperLemmaSpec(content["name"], content["statement"])
 
@@ -176,6 +173,46 @@ def test_context_query_preserves_state_and_agent_continues(tmp_path):
     assert len(context.queries) == 1
     assert "and_comm" in context.queries[0].output
     assert controller.query_commands == ["Check and_comm."]
+
+
+def test_plan_text_does_not_implicitly_give_up(tmp_path):
+    decisions = [
+        {"type": "plan", "content": "Do not abort; introduce the hypothesis."},
+        tactic("intro H."),
+        tactic("split."),
+        tactic("exact H.2."),
+        tactic("exact H.1."),
+    ]
+    _backend, _context, controller = make_controller(tmp_path, decisions)
+
+    assert run(controller.prove_theorem())
+    assert not controller.give_up
+
+
+def test_abort_requires_confirmation(tmp_path):
+    backend, _context, controller = make_controller(
+        tmp_path, [tactic("Abort."), tactic("Abort.")]
+    )
+
+    assert not run(controller.prove_theorem())
+    assert controller.give_up
+    assert run(backend.state()).revision == 0
+    assert controller.gen_step_count == 1
+
+
+def test_successful_tactic_clears_abort_confirmation(tmp_path):
+    decisions = [
+        tactic("Abort."),
+        tactic("intro H."),
+        tactic("Abort."),
+        tactic("split."),
+        tactic("exact H.2."),
+        tactic("exact H.1."),
+    ]
+    _backend, _context, controller = make_controller(tmp_path, decisions)
+
+    assert run(controller.prove_theorem())
+    assert not controller.give_up
 
 
 def test_agent_chooses_rollback_and_replays_a_different_branch(tmp_path):

@@ -222,6 +222,7 @@ class ProofController:
         consecutive_queries = 0
         consecutive_errors = 0
         error_tactics: list[str] = []
+        abort_pending = False
         tool_call_id = None
         last_tool_success = False
         role = "user"
@@ -231,10 +232,11 @@ class ProofController:
         )
 
         def clear_error_tracking() -> None:
-            nonlocal consecutive_queries, consecutive_errors
+            nonlocal consecutive_queries, consecutive_errors, abort_pending
             consecutive_queries = 0
             consecutive_errors = 0
             error_tactics.clear()
+            abort_pending = False
 
         while self.gen_step_count < self.max_steps:
             if self.global_step_id > self.max_steps * (self.max_context_search + 1):
@@ -285,9 +287,6 @@ class ProofController:
                 )
                 last_tool_success = True
                 print(visualizer.render_action("plan", decision_content))
-                if self.context_manager.should_give_up():
-                    self.give_up = True
-                    break
                 continue
 
             if decision_type == "query":
@@ -390,6 +389,16 @@ class ProofController:
             )
             command_kind = self.backend.classify_command(tactic)
             if command_kind is CommandKind.ABORT:
+                if not abort_pending:
+                    abort_pending = True
+                    self.gen_step_count -= 1
+                    prompt = (
+                        "You requested to abort the proof. If the goal is truly "
+                        "unprovable or there is no way forward, submit the abort "
+                        "command once more to give up. Otherwise, try a different "
+                        "tactic, revise the plan, query the prover, or roll back."
+                    )
+                    continue
                 self.give_up = True
                 break
             if command_kind is CommandKind.UNSOUND_COMPLETION:
